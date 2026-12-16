@@ -1,0 +1,18 @@
+{
+  "backend_tests": {
+    "passed": 18
+  },
+  "browser_tests": {
+    "startTime": "2026-12-16T05:24:13.769Z",
+    "duration": 14601.969000000001,
+    "expected": 5,
+    "skipped": 0,
+    "unexpected": 0,
+    "flaky": 0
+  },
+  "api_contract": "passed",
+  "frontend_typecheck_and_build": "passed",
+  "documentation_errors": [],
+  "real_provider_called": false,
+  "real_ime_verified": false
+}

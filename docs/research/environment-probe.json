@@ -1,0 +1,20 @@
+{
+  "sqlite": "3.45.3",
+  "trigram_3char_hits": 1,
+  "trigram_2char_hits": 0,
+  "packages": {
+    "fastapi": false,
+    "pydantic": true,
+    "uvicorn": false,
+    "httpx": true,
+    "pytest": true,
+    "sqlalchemy": true
+  },
+  "env_present": {
+    "OPENAI_API_KEY": false,
+    "OPENAI_BASE_URL": false,
+    "DEEPSEEK_API_KEY": false,
+    "ANTHROPIC_API_KEY": false,
+    "OLLAMA_HOST": false
+  }
+}

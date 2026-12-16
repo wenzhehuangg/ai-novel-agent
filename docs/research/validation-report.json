@@ -1,0 +1,9 @@
+{
+  "checked_at_utc": "2026-12-16T03:29:22.390146+00:00",
+  "markdown_count": 11,
+  "broken_local_links": [],
+  "research_json_parse": "passed",
+  "repository_commit_identity": "all 12 initial SHA values independently verified via commits endpoint",
+  "application_tests": "not run; no application exists",
+  "external_projects_run": false
+}
