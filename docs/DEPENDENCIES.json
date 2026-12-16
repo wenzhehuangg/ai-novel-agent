@@ -253,6 +253,12 @@
   },
   {
     "ecosystem": "npm",
+    "name": "@vitejs/plugin-react",
+    "version": "6.3.1",
+    "license": "MIT"
+  },
+  {
+    "ecosystem": "npm",
     "name": "agent-base",
     "version": "7.1.4",
     "license": "MIT"

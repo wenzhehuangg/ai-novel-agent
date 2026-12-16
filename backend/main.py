@@ -7,28 +7,57 @@ import secrets
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Query, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import Field
+from pydantic import Field, SecretStr
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .schemas import (DecisionInput, Entity, EntityInput, MergeInput, MoveInput,
                       ProjectCreate, PromptInput, RestoreInput, RevisionInput,
                       SplitInput, StrictModel, TaskInput, UpdateInput)
 from .storage import DomainError, Store, dump
+from .provider_settings import ProviderSettings
+from .diagnostics import Diagnostics
 from .tasks import DEFAULTS, TASK_LABELS, Tasks
+from .workflow import CreationWorkflow, WorkflowControl, WorkflowReview, WorkflowStart
 
 
 class ProjectUpdate(StrictModel):
     title: str | None = Field(default=None, min_length=1, max_length=200)
     archived: bool | None = None
+    guide_step: int | None = Field(default=None, ge=0, le=6)
+
+
+class ProviderUpdate(StrictModel):
+    base_url: str = Field(min_length=1, max_length=2000)
+    model: str = Field(min_length=1, max_length=200)
+    api_key: SecretStr | None = Field(default=None, max_length=4096)
+
+
+class FolderOpen(StrictModel):
+    project_id: str | None = None
+    trashed: bool = False
+
+
+class DebugSwitch(StrictModel):
+    enabled: bool
+
+
+class BrowserError(StrictModel):
+    kind: str = Field(max_length=40)
+    message: str = Field(max_length=1000)
+    frames: list[str] = Field(default_factory=list, max_length=8)
 
 
 def create_app(data_dir: Path | None = None):
     store = Store(data_dir or Path(os.getenv('NOVEL_DATA_DIR', Path(__file__).parent.parent / 'data')))
-    tasks = Tasks(store)
-    csrf = secrets.token_urlsafe(32)
+    providers = ProviderSettings(store.root)
+    debug = Diagnostics(store.root, providers)
+    tasks = Tasks(store, providers, debug)
+    workflow = CreationWorkflow(store, tasks)
+    csrf = (os.getenv('NOVEL_DEV_SESSION_TOKEN') if debug.development else None) or secrets.token_urlsafe(32)
 
     @asynccontextmanager
     async def lifespan(app):
@@ -39,28 +68,61 @@ def create_app(data_dir: Path | None = None):
             task.cancel()
         if workers:
             await asyncio.gather(*workers, return_exceptions=True)
+        debug.handler.close()
 
-    app = FastAPI(title='Novel Workbench', version='0.1.0', lifespan=lifespan)
+    app = FastAPI(title='Novel Workbench', version='0.2.0', lifespan=lifespan)
     app.state.store, app.state.tasks = store, tasks
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=['127.0.0.1', 'localhost', 'testserver'])
 
     @app.exception_handler(DomainError)
     async def domain_error(request, exc):
+        request.state.error_detail = exc.message
         return JSONResponse({'detail': exc.message}, status_code=exc.code)
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_error(request, exc):
+        request.state.error_detail = '请求参数校验失败'
+        request.state.validation = [{'location': [debug.redact(str(part)) for part in error['loc'][:5]], 'type': error['type']}
+                                    for error in exc.errors()[:12] if error['type'] != 'extra_forbidden']
+        if request.url.path == '/api/settings/provider':
+            return JSONResponse({'detail': 'API 地址、模型名或 Key 的格式不正确。'}, status_code=422)
+        from fastapi.exception_handlers import request_validation_exception_handler
+        return await request_validation_exception_handler(request, exc)
 
     @app.middleware('http')
     async def local_boundary(request: Request, call_next):
-        if request.url.path.startswith('/api'):
+        is_api = request.url.path.startswith('/api/')
+        if is_api:
             origin = request.headers.get('origin')
             allowed = {f'http://{request.headers.get("host")}', 'http://127.0.0.1:5173', 'http://localhost:5173'}
+            frontend_port = os.getenv('NOVEL_DEV_FRONTEND_PORT', '8765')
+            if debug.development and frontend_port.isdecimal():
+                allowed.update({f'http://127.0.0.1:{frontend_port}', f'http://localhost:{frontend_port}'})
             if origin and origin not in allowed:
+                debug.record('backend', '请求来自未允许的浏览器来源', method=request.method, status=403)
                 return JSONResponse({'detail': '不允许的来源'}, 403)
             if request.method not in {'GET', 'HEAD', 'OPTIONS'}:
                 if not secrets.compare_digest(request.headers.get('x-workbench-token', ''), csrf):
+                    if not request.url.path.startswith('/api/debug/'):
+                        debug.record('backend', '写入请求的会话已过期或缺失', method=request.method, status=403)
                     return JSONResponse({'detail': '会话已过期，请刷新页面后重试。草稿仍在本地。'}, 403)
                 if int(request.headers.get('content-length', '0')) > 64_000_000:
                     return JSONResponse({'detail': '请求超过 64 MB 限制'}, 413)
-        response = await call_next(request)
+        request_id = secrets.token_hex(6)
+        try:
+            response = await call_next(request)
+        except Exception as exc:
+            route = getattr(request.scope.get('route'), 'path', '(unmatched)')
+            debug.record('backend', '后端请求出现未处理异常', exception=exc, request_id=request_id,
+                         method=request.method, route=route, status=500)
+            response = JSONResponse({'detail': '后端请求失败。可在调试记录中按请求编号查看详情。'}, status_code=500)
+        else:
+            if is_api and response.status_code >= 400 and not request.url.path.startswith('/api/debug/'):
+                route = getattr(request.scope.get('route'), 'path', '(unmatched)')
+                debug.record('backend', getattr(request.state, 'error_detail', 'HTTP 请求失败'),
+                             request_id=request_id, method=request.method, route=route,
+                             status=response.status_code, validation=getattr(request.state, 'validation', []))
+        response.headers['X-Request-Id'] = request_id
         response.headers['X-Content-Type-Options'] = 'nosniff'
         response.headers['Referrer-Policy'] = 'no-referrer'
         response.headers['Content-Security-Policy'] = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'"
@@ -68,11 +130,70 @@ def create_app(data_dir: Path | None = None):
 
     @app.get('/api/session')
     def session():
-        return {'token': csrf, 'version': '0.1.0', 'tasks': TASK_LABELS, 'provider': {'base_url': os.getenv('OPENAI_BASE_URL', 'https://api.openai.com/v1'), 'model': os.getenv('OPENAI_MODEL', ''), 'configured': bool(os.getenv('OPENAI_API_KEY') and os.getenv('OPENAI_MODEL'))}}
+        try:
+            provider = providers.current().public()
+        except DomainError:
+            provider = {'base_url': '', 'model': '', 'configured': False, 'has_key': False, 'source': 'unreadable'}
+        return {'token': csrf, 'version': app.version, 'tasks': TASK_LABELS, 'provider': provider, 'debug': debug.settings()}
+
+    @app.get('/api/debug/settings')
+    def debug_settings():
+        return debug.settings()
+
+    @app.put('/api/debug/settings')
+    def configure_debug(data: DebugSwitch):
+        return debug.configure(data.enabled)
+
+    @app.get('/api/debug/events')
+    def debug_events(limit: int = Query(100, ge=1, le=200)):
+        return {'events': debug.recent(limit)}
+
+    @app.post('/api/debug/events')
+    def browser_error(data: BrowserError):
+        debug.record('browser', data.message, kind=debug.redact(data.kind),
+                     frames=[debug.redact(line) for line in data.frames])
+        return {'enabled': debug.enabled()}
+
+    @app.put('/api/settings/provider')
+    def save_provider(data: ProviderUpdate):
+        key = data.api_key.get_secret_value() if data.api_key is not None else None
+        return providers.save(data.base_url, data.model, key).public()
+
+    @app.delete('/api/settings/provider')
+    def reset_provider():
+        return providers.reset().public()
+
+    @app.post('/api/settings/provider/test')
+    async def test_provider():
+        return await providers.test_connection()
 
     @app.get('/api/projects')
     def projects():
         return store.projects()
+
+    @app.get('/api/project-folders')
+    def project_folders():
+        return store.project_folders()
+
+    @app.post('/api/project-folders/open')
+    def open_project_folder(data: FolderOpen):
+        target = store.path(data.project_id, trashed=data.trashed).parent if data.project_id is not None else store.root
+        opener = getattr(os, 'startfile', None)
+        if opener is None:
+            raise DomainError('当前系统无法打开资源管理器，可以复制界面上的路径。', 501)
+        try:
+            opener(str(target))
+        except OSError as exc:
+            raise DomainError('无法打开资源管理器，可以复制界面上的路径。', 409) from exc
+        return {'opened': True}
+
+    @app.delete('/api/project-folders/{project_id}')
+    def trash_project_folder(project_id: str):
+        return store.move_project_folder(project_id)
+
+    @app.post('/api/project-folders/{project_id}/restore')
+    def restore_project_folder(project_id: str):
+        return store.move_project_folder(project_id, restore=True)
 
     @app.post('/api/projects')
     def create_project(data: ProjectCreate):
@@ -84,7 +205,7 @@ def create_app(data_dir: Path | None = None):
     def update_project(project_id: str, data: ProjectUpdate):
         if data.title is not None and not data.title.strip():
             raise DomainError('项目名不能为空')
-        return store.update_project(project_id, data.title, data.archived)
+        return store.update_project(project_id, data.title, data.archived, data.guide_step)
 
     @app.get('/api/projects/{project_id}/entities')
     def entities(project_id: str):
@@ -174,6 +295,22 @@ def create_app(data_dir: Path | None = None):
     def preview_context(project_id: str, data: TaskInput):
         return tasks.context(project_id, data)
 
+    @app.get('/api/projects/{project_id}/workflow')
+    def view_workflow(project_id: str):
+        return workflow.view(project_id)
+
+    @app.post('/api/projects/{project_id}/workflow/start')
+    async def start_workflow(project_id: str, data: WorkflowStart):
+        return workflow.start(project_id, data)
+
+    @app.post('/api/projects/{project_id}/workflow/control')
+    async def control_workflow(project_id: str, data: WorkflowControl):
+        return workflow.control(project_id, data)
+
+    @app.post('/api/projects/{project_id}/workflow/confirm')
+    async def confirm_workflow(project_id: str, data: WorkflowReview):
+        return workflow.review(project_id, data)
+
     @app.post('/api/projects/{project_id}/runs')
     async def start_run(project_id: str, data: TaskInput):
         return tasks.start(project_id, data)
@@ -185,6 +322,10 @@ def create_app(data_dir: Path | None = None):
     @app.get('/api/projects/{project_id}/runs/{run_id}')
     def get_run(project_id: str, run_id: str):
         return tasks.get(project_id, run_id)
+
+    @app.post('/api/projects/{project_id}/runs/{run_id}/recovery')
+    def recover_proposal(project_id: str, run_id: str):
+        return tasks.recover_proposal(project_id, run_id)
 
     @app.post('/api/projects/{project_id}/runs/{run_id}/cancel')
     def cancel_run(project_id: str, run_id: str):

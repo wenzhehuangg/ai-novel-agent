@@ -79,6 +79,7 @@ class TaskInput(StrictModel):
     mock_mode: Literal['normal', 'slow', 'invalid', 'error'] = 'normal'
     selection: tuple[int, int] | None = None
     max_context_tokens: int = Field(default=12000, ge=256, le=100000)
+    max_output_tokens: int = Field(default=4096, ge=256, le=16000)
 
 
 class ProposalOutput(StrictModel):

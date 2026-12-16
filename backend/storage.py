@@ -7,9 +7,11 @@ import json
 import sqlite3
 import tempfile
 import zipfile
+from collections import defaultdict
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
+from threading import RLock
 from uuid import UUID, uuid4
 
 from .schemas import EntityInput
@@ -42,9 +44,20 @@ class Store:
     def __init__(self, root: Path):
         self.root = root.resolve()
         self.root.mkdir(parents=True, exist_ok=True)
+        self._project_locks = defaultdict(RLock)
 
-    def path(self, project_id):
-        path = self.root / check_id(project_id) / 'project.sqlite3'
+    def trash_directory(self):
+        directory = self.root / '.project-trash'
+        if directory.is_symlink() or directory.is_junction() or (directory.exists() and not directory.is_dir()):
+            raise DomainError('项目回收站目录无效。请检查本地数据目录。', 409)
+        return directory
+
+    def path(self, project_id, *, trashed=False):
+        parent = self.trash_directory() if trashed else self.root
+        directory = parent / check_id(project_id)
+        path = directory / 'project.sqlite3'
+        if directory.is_symlink() or directory.is_junction() or path.is_symlink():
+            raise DomainError('项目路径包含链接，无法打开或移动。', 409)
         if not path.is_file():
             raise DomainError('项目不存在', 404)
         return path
@@ -66,23 +79,28 @@ class Store:
             conn.executescript((Path(__file__).parent / 'migrations/002_relations.sql').read_text(encoding='utf-8'))
 
     @contextmanager
-    def connect(self, project_id, write=False):
-        conn = sqlite3.connect(self.path(project_id), timeout=10)
-        conn.row_factory = sqlite3.Row
-        conn.execute('PRAGMA foreign_keys=ON')
-        try:
-            self.migrate(conn, self.path(project_id))
-            if write:
-                conn.execute('BEGIN IMMEDIATE')
-            yield conn
-            if write:
-                conn.commit()
-        except Exception:
-            if write:
-                conn.rollback()
-            raise
-        finally:
-            conn.close()
+    def connect(self, project_id, write=False, *, trashed=False):
+        project_id = check_id(project_id)
+        # Windows requires the project's SQLite connections to close before moving its folder.
+        with self._project_locks[project_id]:
+            path = self.path(project_id, trashed=trashed)
+            conn = sqlite3.connect(path.as_uri() + '?mode=ro', uri=True, timeout=10) if trashed else sqlite3.connect(path, timeout=10)
+            try:
+                conn.row_factory = sqlite3.Row
+                conn.execute('PRAGMA foreign_keys=ON')
+                if not trashed:
+                    self.migrate(conn, path)
+                if write:
+                    conn.execute('BEGIN IMMEDIATE')
+                yield conn
+                if write:
+                    conn.commit()
+            except Exception:
+                if write:
+                    conn.rollback()
+                raise
+            finally:
+                conn.close()
 
     def create_project(self, title):
         project_id = str(uuid4())
@@ -92,33 +110,72 @@ class Store:
         try:
             conn.execute('PRAGMA journal_mode=WAL')
             conn.executescript((Path(__file__).parent / 'migrations/001_initial.sql').read_text(encoding='utf-8'))
-            conn.executemany('INSERT INTO meta VALUES (?,?)', [('schema_version', '1'), ('id', project_id), ('title', title.strip()), ('created_at', now()), ('archived', 'false')])
+            conn.executemany('INSERT INTO meta VALUES (?,?)', [('schema_version', '1'), ('id', project_id), ('title', title.strip()), ('created_at', now()), ('archived', 'false'), ('guide_step', '0')])
             conn.commit()
             self.migrate(conn, directory / 'project.sqlite3', backup=False)
         finally:
             conn.close()
         return self.project(project_id)
 
-    def project(self, project_id):
-        with self.connect(project_id) as c:
+    def project(self, project_id, *, trashed=False):
+        project_id = check_id(project_id)
+        with self.connect(project_id, trashed=trashed) as c:
             meta = dict(c.execute('SELECT key,value FROM meta'))
-            return {'id': project_id, 'title': meta['title'], 'archived': meta.get('archived') == 'true', 'created_at': meta['created_at']}
+            if meta.get('id') != project_id:
+                raise DomainError('项目编号与文件夹不匹配。', 409)
+            return {'id': project_id, 'title': meta['title'], 'archived': meta.get('archived') == 'true',
+                    'created_at': meta['created_at'], 'guide_step': int(meta['guide_step']) if 'guide_step' in meta else None}
 
-    def projects(self):
+    def projects(self, *, trashed=False):
         projects, warnings = [], []
-        for path in self.root.glob('*/project.sqlite3'):
+        root = self.trash_directory() if trashed else self.root
+        for path in root.glob('*/project.sqlite3'):
             try:
-                projects.append(self.project(path.parent.name))
-            except (DomainError, sqlite3.DatabaseError, KeyError):
+                projects.append(self.project(path.parent.name, trashed=trashed))
+            except (DomainError, sqlite3.DatabaseError, KeyError, ValueError, OSError):
                 warnings.append(f'无法读取项目 {path.parent.name}，原文件已保留')
         return {'projects': sorted(projects, key=lambda x: x['created_at']), 'warnings': warnings}
 
-    def update_project(self, project_id, title=None, archived=None):
+    def project_folders(self):
+        live = self.projects()
+        try:
+            trash = self.projects(trashed=True)
+        except DomainError as error:
+            trash = {'projects': [], 'warnings': [error.message]}
+        trash_root = self.root / '.project-trash'
+        return {'root': str(self.root),
+                'projects': [{**item, 'folder': str(self.root / item['id'])} for item in live['projects']],
+                'trash': [{**item, 'folder': str(trash_root / item['id'])} for item in trash['projects']],
+                'warnings': live['warnings'] + trash['warnings']}
+
+    def move_project_folder(self, project_id, *, restore=False):
+        project_id = check_id(project_id)
+        with self._project_locks[project_id]:
+            source = self.path(project_id, trashed=restore).parent
+            project = self.project(project_id, trashed=restore)
+            if not restore:
+                with self.connect(project_id) as conn:
+                    if conn.execute("SELECT 1 FROM runs WHERE status IN ('queued','preparing','running','validating') LIMIT 1").fetchone():
+                        raise DomainError('该项目还有生成任务在运行，请先取消任务或等它完成。', 409)
+            destination_root = self.root if restore else self.trash_directory()
+            destination = destination_root / project_id
+            if destination.exists() or destination.is_symlink():
+                raise DomainError('目标位置已有同编号的文件夹。请先检查项目目录。', 409)
+            try:
+                destination_root.mkdir(exist_ok=True)
+                source.rename(destination)
+            except OSError as exc:
+                raise DomainError('无法移动项目文件夹。请关闭正在打开该文件夹的程序后重试。', 409) from exc
+            return project
+
+    def update_project(self, project_id, title=None, archived=None, guide_step=None):
         with self.connect(project_id, True) as c:
             if title is not None:
                 c.execute("UPDATE meta SET value=? WHERE key='title'", (title.strip(),))
             if archived is not None:
                 c.execute("UPDATE meta SET value=? WHERE key='archived'", ('true' if archived else 'false',))
+            if guide_step is not None:
+                c.execute("INSERT OR REPLACE INTO meta VALUES ('guide_step',?)", (str(guide_step),))
         return self.project(project_id)
 
     @staticmethod

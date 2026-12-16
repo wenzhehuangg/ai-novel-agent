@@ -12,3 +12,6 @@ data/
 test-results/
 playwright-report/
 .local/
+.provider-settings.json
+.provider-settings-*.tmp
+.debug/

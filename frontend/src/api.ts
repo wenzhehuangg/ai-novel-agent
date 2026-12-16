@@ -1,4 +1,9 @@
 import type { components } from "./generated/api";
+import {
+  configureDebugReporting,
+  reportBrowserError,
+  type DebugSettings,
+} from "./debug";
 export type Entity = components["schemas"]["Entity"];
 export type EntityInput = components["schemas"]["EntityInput"];
 export type TaskInput = components["schemas"]["TaskInput"];
@@ -8,6 +13,7 @@ export type Project = {
   title: string;
   archived: boolean;
   created_at: string;
+  guide_step: number | null;
 };
 export type Flag = { target_id: string; source_id: string; reason: string };
 export type Context = {
@@ -45,12 +51,23 @@ export type Run = {
   proposals: Proposal[];
   usage: Record<string, unknown> | null;
   created_at: string;
+  recoverable?: boolean;
+  recovery_preview?: { title: string; body: string };
+  recovery_blocked?: string;
+};
+export type ProviderStatus = {
+  base_url: string;
+  model: string;
+  configured: boolean;
+  has_key: boolean;
+  source: "environment" | "workbench" | "unreadable";
 };
 export type Session = {
   token: string;
   version: string;
   tasks: Record<string, string>;
-  provider: { base_url: string; model: string; configured: boolean };
+  provider: ProviderStatus;
+  debug: DebugSettings;
 };
 let token = "";
 export async function api<T>(
@@ -58,15 +75,31 @@ export async function api<T>(
   method = "GET",
   data?: unknown,
 ): Promise<T> {
-  const response = await fetch("/api" + path, {
-    method,
-    headers: {
-      "Content-Type": "application/json",
-      ...(method === "GET" ? {} : { "X-Workbench-Token": token }),
-    },
-    body: data === undefined ? undefined : JSON.stringify(data),
-  });
+  let response: Response;
+  try {
+    response = await fetch("/api" + path, {
+      method,
+      headers: {
+        "Content-Type": "application/json",
+        ...(method === "GET" ? {} : { "X-Workbench-Token": token }),
+      },
+      body: data === undefined ? undefined : JSON.stringify(data),
+    });
+  } catch (err) {
+    if (!path.startsWith("/debug/"))
+      reportBrowserError("network", `${method} ${path.split("?")[0]} 连接失败`);
+    throw err;
+  }
   if (!response.ok) {
+    if (
+      [502, 503, 504].includes(response.status) &&
+      !path.startsWith("/debug/")
+    ) {
+      reportBrowserError(
+        "api-unavailable",
+        `${method} ${path.split("?")[0]} · HTTP ${response.status}`,
+      );
+    }
     const error = await response
       .json()
       .catch(() => ({ detail: "服务暂时不可用" }));
@@ -84,6 +117,7 @@ export async function api<T>(
 export async function session() {
   const value = await api<Session>("/session");
   token = value.token;
+  configureDebugReporting(value.debug.enabled, token);
   return value;
 }
 export async function restoreBackup(file: File) {
