@@ -66,6 +66,12 @@ import {
 } from "./api";
 import "./style.css";
 import { AssetProperties } from "./AssetProperties";
+import { StoryStateEditor } from "./StoryStateEditor";
+import {
+  renderModules,
+  WritingFields,
+  type ModuleValues,
+} from "./WritingFields";
 import { ProviderSettings } from "./ProviderSettings";
 import { ProjectFolders } from "./ProjectFolders";
 import { DebugPanel } from "./DebugPanel";
@@ -166,15 +172,20 @@ function TreeRow({
   selected,
   choose,
   flagged,
+  remove,
+  removeDisabled,
 }: {
   entity: Entity;
   depth: number;
   selected: boolean;
   choose: () => void;
   flagged: boolean;
+  remove: () => void;
+  removeDisabled: boolean;
 }) {
-  const drag = useDraggable({ id: entity.id }),
-    drop = useDroppable({ id: entity.id });
+  const drag = useDraggable({ id: entity.id, disabled: entity.deleted }),
+    drop = useDroppable({ id: entity.id, disabled: entity.deleted });
+  const removeLabel = entity.deleted ? "彻底删除" : "移入回收站";
   return (
     <div
       ref={drop.setNodeRef}
@@ -185,19 +196,30 @@ function TreeRow({
       }
       style={{ paddingLeft: 12 + depth * 16 }}
     >
-      <span
-        ref={drag.setNodeRef}
-        {...drag.listeners}
-        {...drag.attributes}
-        className="drag-handle"
-        aria-label={"拖动 " + entity.title}
-      >
-        <GripVertical size={13} />
-      </span>
-      <button onClick={choose} title={entity.title}>
+      {!entity.deleted && (
+        <span
+          ref={drag.setNodeRef}
+          {...drag.listeners}
+          {...drag.attributes}
+          className="drag-handle"
+          aria-label={"拖动 " + entity.title}
+        >
+          <GripVertical size={13} />
+        </span>
+      )}
+      <button className="tree-entry" onClick={choose} title={entity.title}>
         <span className="node-type">{LABEL[entity.kind].slice(0, 1)}</span>
         <span>{entity.title}</span>
         {flagged && <i className="flag-dot" />}
+      </button>
+      <button
+        className="tree-remove"
+        aria-label={`${removeLabel} ${entity.title}`}
+        title={removeLabel}
+        onClick={remove}
+        disabled={removeDisabled}
+      >
+        {entity.deleted ? removeLabel : <Trash2 size={14} aria-hidden="true" />}
       </button>
     </div>
   );
@@ -211,9 +233,7 @@ export default function App() {
     [flags, setFlags] = useState<Flag[]>([]);
   const [selected, setSelected] = useState(""),
     [draft, setDraft] = useState<Entity | null>(null),
-    [tab, setTab] = useState<"edit" | "preview" | "properties" | "history">(
-      "edit",
-    );
+    [tab, setTab] = useState<"edit" | "preview" | "history">("edit");
   const [group, setGroup] = useState("outline"),
     [query, setQuery] = useState(""),
     [searchResults, setSearchResults] = useState<Entity[] | null>(null),
@@ -284,7 +304,13 @@ export default function App() {
   const guided = guideOpen && guideStep < GUIDE_STEPS.length;
   const editingStage = guided && !!draft && !!belongsToStep(draft, guideStep);
   const activeWorkflow = workflowView?.workflow;
-  const centerAI = guided && (!draft || activeWorkflow?.stage === guideStep);
+  const completedLegacy =
+    activeWorkflow?.stage === GUIDE_STEPS.length &&
+    !activeWorkflow.rolling_outline &&
+    !!activeWorkflow.available_arcs?.length;
+  const adoptingLegacy = completedLegacy && guideStep === 3;
+  const centerAI =
+    guided && (!draft || activeWorkflow?.stage === guideStep || adoptingLegacy);
   const prefix = "/projects/" + pid;
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 7 } }),
@@ -351,6 +377,9 @@ export default function App() {
       });
   }, []);
   useEffect(() => {
+    if (ses && !ses.writing_modules) session().then(setSes).catch(fail);
+  }, [ses]);
+  useEffect(() => {
     if (loadedProject.current === pid) return;
     loadedProject.current = pid;
     setSelected("");
@@ -367,11 +396,6 @@ export default function App() {
       return;
     }
     localStorage.setItem("novel:last-project", pid);
-    api<WorkflowView>(`/projects/${pid}/workflow`)
-      .then((value) => {
-        if (current.current.pid === pid) setWorkflowView(value);
-      })
-      .catch(fail);
     const savedStep = project?.guide_step ?? GUIDE_STEPS.length;
     const resume =
       savedStep < GUIDE_STEPS.length &&
@@ -397,6 +421,19 @@ export default function App() {
       .catch(fail);
   }, [pid]);
   useEffect(() => {
+    if (!pid) return;
+    const revision = workflowRevision.current;
+    api<WorkflowView>(`/projects/${pid}/workflow`)
+      .then((value) => {
+        if (
+          current.current.pid === pid &&
+          revision === workflowRevision.current
+        )
+          setWorkflowView(value);
+      })
+      .catch(fail);
+  }, [pid]);
+  useEffect(() => {
     const failed = workflowView?.run?.status === "failed";
     if (!pid || (!failed && !workflowIsGenerating(workflowView))) return;
     const interval = failed ? 3000 : 1200;
@@ -415,7 +452,9 @@ export default function App() {
         setWorkflowView((previous) =>
           previous?.workflow?.run_id === value.workflow?.run_id
             ? value
-            : previous,
+            : value.workflow?.return_note
+              ? value
+              : previous,
         );
       } catch {
         // The development API can briefly disconnect while the backend reloads.
@@ -429,6 +468,21 @@ export default function App() {
       clearTimeout(timer);
     };
   }, [pid, activeWorkflow?.run_id, workflowView?.run?.status]);
+  useEffect(() => {
+    if (!activeWorkflow?.return_note || activeWorkflow.stage === guideStep)
+      return;
+    const stage = activeWorkflow.stage;
+    setProjects((list) =>
+      list.map((entry) =>
+        entry.id === pid ? { ...entry, guide_step: stage } : entry,
+      ),
+    );
+    if (guided && !dirty) {
+      setSelected("");
+      setDraft(null);
+      setGroup(GUIDE_STEPS[stage].group);
+    }
+  }, [pid, activeWorkflow?.return_note, activeWorkflow?.stage]);
   useEffect(() => {
     const key = base ? `${pid}:${base.id}` : null;
     if (loadedEntry.current === key) return;
@@ -626,6 +680,61 @@ export default function App() {
       setBusy(false);
     }
   };
+  const removeEntity = (entity: Entity) => {
+    if (busy || (selected === entity.id && dirty)) return;
+    const confirmation = entity.deleted
+      ? `彻底删除「${entity.title}」？条目、历史版本和相关生成记录将从当前项目移除，此操作无法撤销。`
+      : `将「${entity.title}」移入回收站？子条目会上移，关联正文会保留为未归属。`;
+    if (!window.confirm(confirmation)) return;
+    void action(async () => {
+      const path = `${prefix}/entities/${entity.id}/${entity.deleted ? "purge" : "delete"}`;
+      const value = await api<{
+        entities: Entity[];
+        operation_id?: string;
+        purged_run_ids?: string[];
+      }>(path, "POST", { expected_revision: entity.revision });
+      if (entity.deleted)
+        localStorage.removeItem(`novel:draft:${pid}:${entity.id}`);
+      if (localStorage.getItem(`novel:last-selected:${pid}`) === entity.id)
+        localStorage.removeItem(`novel:last-selected:${pid}`);
+      if (current.current.pid !== pid) return;
+      if (current.current.draft?.id === entity.id) {
+        setSelected("");
+        setDraft(null);
+        setOldRevision(null);
+        setHistory([]);
+      } else if (!current.current.dirty) {
+        const updated = value.entities.find(
+          (item) => item.id === current.current.draft?.id,
+        );
+        if (updated) {
+          setDraft(updated);
+          setAttributesText(JSON.stringify(updated.attributes, null, 2));
+        }
+      }
+      setSearchResults(
+        (results) => results?.filter((item) => item.id !== entity.id) ?? null,
+      );
+      setLastOperation(value.operation_id || "");
+      setContext(null);
+      await refresh();
+      if (entity.deleted) {
+        const removedRuns = new Set(value.purged_run_ids);
+        setRuns((previous) =>
+          previous.filter((item) => !removedRuns.has(item.id)),
+        );
+        setRun((previous) =>
+          previous && removedRuns.has(previous.id) ? null : previous,
+        );
+      }
+      if (entity.deleted || TREE.includes(entity.kind)) {
+        workflowRevision.current += 1;
+        const updated = await api<WorkflowView>(prefix + "/workflow");
+        if (current.current.pid === pid) setWorkflowView(updated);
+      }
+      setNotice(entity.deleted ? "条目已彻底删除" : "条目已移入回收站");
+    });
+  };
   const mutate = async (suffix: string, payload: unknown) => {
     if (!draft || dirty)
       throw new Error("请先保存当前内容，再执行结构或版本操作");
@@ -819,6 +928,7 @@ export default function App() {
     setWorkflowView(value);
     const state = value.workflow;
     if (!state) return;
+    if (value.updated_ids?.length) await refresh();
     if (!value.accepted_ids && state.stage === guideStep) return;
     setProjects((list) =>
       list.map((entry) =>
@@ -938,6 +1048,41 @@ export default function App() {
     searchResults ? searchResults.map((entity) => ({ entity, depth: 0 })) : rows
   ) as { entity: Entity; depth: number }[];
   const flagged = flags.filter((f) => f.target_id === selected);
+  const moduleKind =
+    draft?.kind === "world" &&
+    draft.attributes?.guide_role === "outline_constraints"
+      ? "constraints"
+      : draft?.kind;
+  const editorFields = (moduleKind && ses?.writing_modules?.[moduleKind]) || {};
+  const savedModules = draft?.attributes?.writing_modules;
+  const editorModules =
+    Object.keys(editorFields).length &&
+    savedModules &&
+    typeof savedModules === "object" &&
+    !Array.isArray(savedModules)
+      ? (savedModules as ModuleValues)
+      : null;
+  const rendered = editorModules
+    ? renderModules(editorFields, editorModules)
+    : "";
+  const editorExtra =
+    draft?.body === rendered
+      ? ""
+      : rendered && draft?.body.startsWith(`${rendered}\n\n`)
+        ? draft.body.slice(rendered.length + 2)
+        : (draft?.body ?? "");
+  const updateEditorModules = (values: ModuleValues, extra: string) => {
+    if (!draft) return;
+    const attributes = { ...draft.attributes, writing_modules: values };
+    setDraft({
+      ...draft,
+      attributes,
+      body: [renderModules(editorFields, values), extra]
+        .filter(Boolean)
+        .join("\n\n"),
+    });
+    setAttributesText(JSON.stringify(attributes, null, 2));
+  };
   const download = (format: string) =>
     window.open(
       "/api" + prefix + (format === "backup" ? "/backup" : "/export/" + format),
@@ -1018,11 +1163,14 @@ export default function App() {
               className={"nav-item " + (guided ? "active" : "")}
               onClick={() =>
                 openGuideStep(
-                  activeWorkflow && activeWorkflow.stage < GUIDE_STEPS.length
-                    ? activeWorkflow.stage
-                    : guideStep < GUIDE_STEPS.length
-                      ? guideStep
-                      : 0,
+                  completedLegacy
+                    ? 3
+                    : activeWorkflow &&
+                        activeWorkflow.stage < GUIDE_STEPS.length
+                      ? activeWorkflow.stage
+                      : guideStep < GUIDE_STEPS.length
+                        ? guideStep
+                        : 0,
                 )
               }
               disabled={busy}
@@ -1111,6 +1259,8 @@ export default function App() {
                 selected={selected === entity.id}
                 choose={() => choose(entity)}
                 flagged={flags.some((f) => f.target_id === entity.id)}
+                remove={() => removeEntity(entity)}
+                removeDisabled={busy || (selected === entity.id && dirty)}
               />
             ))}
             {!rowList.length && (
@@ -1222,6 +1372,9 @@ export default function App() {
             dirty={dirty}
             busy={busy}
             automated={!!activeWorkflow}
+            previewOutline={
+              guideStep === 3 && activeWorkflow?.outline_mode === "preview"
+            }
             onStep={(step) => openGuideStep(step)}
             onNext={() => openGuideStep(guideStep + 1, editingStage)}
             onCreate={createGuidedEntry}
@@ -1234,24 +1387,27 @@ export default function App() {
             }}
           />
         )}
-        {centerAI && activeWorkflow && activeWorkflow.stage !== guideStep && (
-          <div className="auto-writing">
-            <button
-              className="secondary"
-              onClick={() =>
-                openGuideStep(
-                  activeWorkflow.stage < GUIDE_STEPS.length
-                    ? activeWorkflow.stage
-                    : 6,
-                )
-              }
-            >
-              {activeWorkflow.stage < GUIDE_STEPS.length
-                ? "回到自动创作"
-                : "查看已完成的正文"}
-            </button>
-          </div>
-        )}
+        {centerAI &&
+          activeWorkflow &&
+          activeWorkflow.stage !== guideStep &&
+          !adoptingLegacy && (
+            <div className="auto-writing">
+              <button
+                className="secondary"
+                onClick={() =>
+                  openGuideStep(
+                    activeWorkflow.stage < GUIDE_STEPS.length
+                      ? activeWorkflow.stage
+                      : 6,
+                  )
+                }
+              >
+                {activeWorkflow.stage < GUIDE_STEPS.length
+                  ? "回到自动创作"
+                  : "查看已完成的正文"}
+              </button>
+            </div>
+          )}
         {pid && (
           <AutoWriting
             key={pid}
@@ -1260,6 +1416,7 @@ export default function App() {
             view={workflowView}
             visible={centerAI}
             configured={!!ses?.provider.configured}
+            moduleFields={ses?.writing_modules ?? {}}
             onSettings={() => setModal("settings")}
             onUpdate={updateWorkflow}
           />
@@ -1342,24 +1499,21 @@ export default function App() {
             )}
             <div className="document-toolbar">
               <div className="tabs">
-                {(["edit", "preview", "properties", "history"] as const).map(
-                  (t) => (
-                    <button
-                      key={t}
-                      className={tab === t ? "active" : ""}
-                      onClick={() => setTab(t)}
-                    >
+                {(["edit", "preview", "history"] as const).map((t) => (
+                  <button
+                    key={t}
+                    className={tab === t ? "active" : ""}
+                    onClick={() => setTab(t)}
+                  >
+                    {
                       {
-                        {
-                          edit: "编辑",
-                          preview: "阅读预览",
-                          properties: "属性与关联",
-                          history: "版本历史",
-                        }[t]
-                      }
-                    </button>
-                  ),
-                )}
+                        edit: "编辑",
+                        preview: "阅读预览",
+                        history: "版本历史",
+                      }[t]
+                    }
+                  </button>
+                ))}
               </div>
               <div className="toolbar-actions">
                 <select
@@ -1393,9 +1547,76 @@ export default function App() {
                 </button>
               </div>
             </div>
-            <div className="document-content">
+            <div className="document-content" key={draft.id}>
               {tab === "edit" && (
+                <StoryStateEditor
+                  entity={draft}
+                  items={items}
+                  onChange={(attributes) => {
+                    setDraft({ ...draft, attributes });
+                    setAttributesText(JSON.stringify(attributes, null, 2));
+                  }}
+                />
+              )}
+              {tab === "edit" && editorModules && (
+                <div className="editor-modules">
+                  <WritingFields
+                    fields={editorFields}
+                    values={editorModules}
+                    onChange={(key, value) =>
+                      updateEditorModules(
+                        { ...editorModules, [key]: value },
+                        editorExtra,
+                      )
+                    }
+                  />
+                  {draft.kind === "arc" && (
+                    <label>
+                      预计章数
+                      <input
+                        type="number"
+                        min={1}
+                        max={100}
+                        value={String(draft.attributes?.planned_chapters ?? "")}
+                        onChange={(event) => {
+                          const attributes = { ...draft.attributes };
+                          if (event.target.value)
+                            attributes.planned_chapters = Number(
+                              event.target.value,
+                            );
+                          else delete attributes.planned_chapters;
+                          setDraft({ ...draft, attributes });
+                          setAttributesText(
+                            JSON.stringify(attributes, null, 2),
+                          );
+                        }}
+                      />
+                    </label>
+                  )}
+                  {editorExtra && (
+                    <label>
+                      补充内容
+                      <textarea
+                        rows={5}
+                        value={editorExtra}
+                        onChange={(event) =>
+                          updateEditorModules(editorModules, event.target.value)
+                        }
+                      />
+                    </label>
+                  )}
+                </div>
+              )}
+              {tab === "edit" && !editorModules && (
                 <Suspense fallback={<p className="muted">正在打开编辑器…</p>}>
+                  {Object.keys(editorFields).length > 0 && (
+                    <button
+                      className="text-btn module-switch"
+                      onClick={() => updateEditorModules({}, draft.body)}
+                    >
+                      使用条目模块
+                    </button>
+                  )}
                   <Editor
                     key={draft.id}
                     value={draft.body}
@@ -1416,104 +1637,103 @@ export default function App() {
                   </Suspense>
                 </article>
               )}
-              {tab === "properties" && (
-                <div className="property-panel">
-                  <h3>结构与引用</h3>
-                  <label>
-                    所属条目
-                    <select
-                      value={draft.parent_id || ""}
-                      onChange={(e) =>
-                        setDraft({
-                          ...draft,
-                          parent_id: e.target.value || null,
-                        })
-                      }
-                    >
-                      <option value="">根目录</option>
-                      {items
-                        .filter(
-                          (x) =>
-                            !x.deleted &&
-                            x.id !== draft.id &&
-                            (TREE.includes(draft.kind)
-                              ? TREE.includes(x.kind) &&
-                                TREE.indexOf(x.kind) < TREE.indexOf(draft.kind)
-                              : x.kind === draft.kind),
-                        )
-                        .map((x) => (
-                          <option key={x.id} value={x.id}>
-                            {LABEL[x.kind]} · {x.title}
-                          </option>
-                        ))}
-                    </select>
-                  </label>
-                  {["manuscript", "state"].includes(draft.kind) && (
+              {tab === "edit" && (
+                <details className="editor-options">
+                  <summary>高级设置与关联</summary>
+                  <div className="property-panel">
+                    <h3>结构与引用</h3>
                     <label>
-                      关联章节
+                      所属条目
                       <select
-                        value={draft.chapter_id || ""}
+                        value={draft.parent_id || ""}
                         onChange={(e) =>
                           setDraft({
                             ...draft,
-                            chapter_id: e.target.value || null,
+                            parent_id: e.target.value || null,
                           })
                         }
                       >
-                        <option value="">未归属</option>
+                        <option value="">根目录</option>
                         {items
-                          .filter((x) => !x.deleted && x.kind === "chapter")
+                          .filter(
+                            (x) =>
+                              !x.deleted &&
+                              x.id !== draft.id &&
+                              (TREE.includes(draft.kind)
+                                ? TREE.includes(x.kind) &&
+                                  TREE.indexOf(x.kind) <
+                                    TREE.indexOf(draft.kind)
+                                : x.kind === draft.kind),
+                          )
                           .map((x) => (
                             <option key={x.id} value={x.id}>
-                              {x.title}
+                              {LABEL[x.kind]} · {x.title}
                             </option>
                           ))}
                       </select>
                     </label>
-                  )}
-                  <AssetProperties
-                    key={draft.id}
-                    entity={draft}
-                    items={items}
-                    onChange={(attributes) => {
-                      setDraft({ ...draft, attributes });
-                      setAttributesText(JSON.stringify(attributes, null, 2));
-                    }}
-                  />
-                  <details className="advanced-properties">
-                    <summary>高级自定义属性</summary>
-                    <p className="muted">
-                      可按需扩充字段；此处与上方表单编辑同一份属性。
-                    </p>
-                    <textarea
-                      aria-label="自定义属性 JSON"
-                      className="code-input"
-                      value={attributesText}
-                      onChange={(e) => setAttributesText(e.target.value)}
-                      onBlur={() => {
-                        try {
-                          const value = JSON.parse(attributesText);
-                          if (
-                            !value ||
-                            Array.isArray(value) ||
-                            typeof value !== "object"
-                          )
-                            throw new Error();
-                          setDraft({ ...draft, attributes: value });
-                        } catch {
-                          setError(
-                            "属性必须是合法的 JSON 对象，请修正后再保存。",
-                          );
-                        }
+                    {["manuscript", "state"].includes(draft.kind) && (
+                      <label>
+                        关联章节
+                        <select
+                          value={draft.chapter_id || ""}
+                          onChange={(e) =>
+                            setDraft({
+                              ...draft,
+                              chapter_id: e.target.value || null,
+                            })
+                          }
+                        >
+                          <option value="">未归属</option>
+                          {items
+                            .filter((x) => !x.deleted && x.kind === "chapter")
+                            .map((x) => (
+                              <option key={x.id} value={x.id}>
+                                {x.title}
+                              </option>
+                            ))}
+                        </select>
+                      </label>
+                    )}
+                    <AssetProperties
+                      key={draft.id}
+                      entity={draft}
+                      items={items}
+                      onChange={(attributes) => {
+                        setDraft({ ...draft, attributes });
+                        setAttributesText(JSON.stringify(attributes, null, 2));
                       }}
                     />
-                  </details>
-                  <p className="muted">
-                    稳定 ID：{draft.id}
-                    <br />
-                    创建正文时在“关联章节”选择大纲；移动大纲不会改变这个 ID。
-                  </p>
-                </div>
+                    <details className="advanced-properties">
+                      <summary>高级自定义属性</summary>
+                      <p className="muted">
+                        可按需扩充字段；此处与上方表单编辑同一份属性。
+                      </p>
+                      <textarea
+                        aria-label="自定义属性 JSON"
+                        className="code-input"
+                        value={attributesText}
+                        onChange={(e) => setAttributesText(e.target.value)}
+                        onBlur={() => {
+                          try {
+                            const value = JSON.parse(attributesText);
+                            if (
+                              !value ||
+                              Array.isArray(value) ||
+                              typeof value !== "object"
+                            )
+                              throw new Error();
+                            setDraft({ ...draft, attributes: value });
+                          } catch {
+                            setError(
+                              "属性必须是合法的 JSON 对象，请修正后再保存。",
+                            );
+                          }
+                        }}
+                      />
+                    </details>
+                  </div>
+                </details>
               )}
               {tab === "history" && (
                 <div className="history-panel">
@@ -1634,7 +1854,7 @@ export default function App() {
                     确认定稿
                   </button>
                 )}
-                {draft.deleted ? (
+                {draft.deleted && (
                   <button
                     onClick={() =>
                       action(async () => {
@@ -1652,26 +1872,6 @@ export default function App() {
                     }
                   >
                     恢复条目
-                  </button>
-                ) : (
-                  <button
-                    title="移入回收站"
-                    onClick={() => {
-                      if (
-                        window.confirm(
-                          "将此条目移入回收站？子条目会上移，关联正文保留为未归属。",
-                        )
-                      )
-                        action(async () => {
-                          await mutate("delete", {
-                            expected_revision: draft.revision,
-                          });
-                          setTrash(true);
-                        });
-                    }}
-                    disabled={busy || dirty}
-                  >
-                    <Trash2 size={14} />
                   </button>
                 )}
               </div>
@@ -2643,11 +2843,17 @@ export default function App() {
                 {operations.map((op) => (
                   <div key={op.id}>
                     <span>
-                      {op.kind}
+                      {op.kind === "detach_purged_entity"
+                        ? "清理已删除条目的关联"
+                        : op.kind}
                       <small>{new Date(op.created_at).toLocaleString()}</small>
                     </span>
                     <button
-                      disabled={!!op.undone_by || busy}
+                      disabled={
+                        !!op.undone_by ||
+                        busy ||
+                        op.kind === "detach_purged_entity"
+                      }
                       onClick={() =>
                         action(async () => {
                           if (!guard()) return;
@@ -2661,7 +2867,11 @@ export default function App() {
                         })
                       }
                     >
-                      {op.undone_by ? "已撤销" : "撤销整组"}
+                      {op.kind === "detach_purged_entity"
+                        ? "不可撤销"
+                        : op.undone_by
+                          ? "已撤销"
+                          : "撤销整组"}
                     </button>
                   </div>
                 ))}

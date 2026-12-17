@@ -40,6 +40,25 @@ def check_id(value):
         raise DomainError('无效的对象 ID')
 
 
+def detach_entity_links(snapshot, unavailable):
+    updated = {**snapshot}
+    for key in ('parent_id', 'chapter_id'):
+        if unavailable(snapshot[key]):
+            updated[key] = None
+    attributes = dict(snapshot['attributes'])
+    for key, id_key in [('relationships', 'target_id'), ('merged_sources', 'id')]:
+        entries = attributes.get(key)
+        if isinstance(entries, list):
+            attributes[key] = [entry for entry in entries if not isinstance(entry, dict) or not unavailable(entry.get(id_key))]
+    for key in ('merged_into', 'guide_parent'):
+        if unavailable(attributes.get(key)):
+            attributes.pop(key, None)
+            if key == 'guide_parent':
+                attributes.pop('guide_slot', None)
+    updated['attributes'] = attributes
+    return updated
+
+
 class Store:
     def __init__(self, root: Path):
         self.root = root.resolve()
@@ -270,6 +289,9 @@ class Store:
             c.execute('DELETE FROM search_fts WHERE entity_id=?', (key,))
             if not value['deleted']:
                 c.execute('INSERT INTO search_fts(entity_id,title,body) VALUES (?,?,?)', (key, value['title'], value['body']))
+            if kind == 'guide_arc_states':
+                # These date-scoped records inform future arcs. Prior chapters keep their original context.
+                continue
             for dep in c.execute('SELECT target_id FROM dependencies WHERE source_id=? AND source_revision<>?', (key, value['revision'])).fetchall():
                 c.execute('INSERT OR REPLACE INTO review_flags VALUES (?,?,?)', (dep[0], key, '生成或状态来源已改变，请复核'))
             # Mark known and possible downstream impact; never rewrite prose automatically.
@@ -305,7 +327,9 @@ class Store:
             row = c.execute('SELECT snapshot FROM revisions WHERE entity_id=? AND revision=?', (entity_id, data.revision)).fetchone()
             if not row:
                 raise DomainError('历史版本不存在', 404)
-            return self.apply(c, {entity_id: json.loads(row[0])}, 'restore_revision')
+            existing_ids = {row[0] for row in c.execute('SELECT id FROM entities')}
+            snapshot = detach_entity_links(json.loads(row[0]), lambda key: isinstance(key, str) and key not in existing_ids)
+            return self.apply(c, {entity_id: snapshot}, 'restore_revision')
 
     def remove(self, project_id, entity_id, revision):
         with self.connect(project_id, True) as c:
@@ -318,6 +342,48 @@ class Store:
                 if child['chapter_id'] == entity_id:
                     changes[child['id']] = {**changes.get(child['id'], child), 'chapter_id': None}
             return self.apply(c, changes, 'delete_keep_children')
+
+    def purge(self, project_id, entity_id, revision):
+        with self.connect(project_id, True) as c:
+            entity = self.expect(c, entity_id, revision)
+            if not entity['deleted']:
+                raise DomainError('请先将条目移入回收站，再彻底删除。', 409)
+            c.execute('PRAGMA secure_delete=ON')
+            changes = {}
+            for item in self.all(c):
+                if item['id'] != entity_id:
+                    updated = detach_entity_links(item, lambda key: key == entity_id)
+                    if updated != item:
+                        changes[item['id']] = updated
+            result = self.apply(c, changes, 'detach_purged_entity') if changes else {'entities': []}
+            for table in ('relations', 'dependencies', 'review_flags'):
+                c.execute(f'DELETE FROM {table} WHERE source_id=? OR target_id=?', (entity_id, entity_id))
+            c.execute('DELETE FROM search_fts WHERE entity_id=?', (entity_id,))
+
+            runs = c.execute('''SELECT id FROM runs WHERE instr(request_json, ?) OR instr(context_json, ?)
+                OR id IN (SELECT run_id FROM proposals WHERE instr(payload_json, ?) OR instr(result_json, ?))''', (entity_id,) * 4)
+            removed_runs = [(row[0],) for row in runs]
+            c.executemany('DELETE FROM proposals WHERE run_id=?', removed_runs)
+            c.executemany('DELETE FROM runs WHERE id=?', removed_runs)
+            workflow_row = c.execute("SELECT value FROM meta WHERE key='creation_workflow'").fetchone()
+            if workflow_row:
+                workflow = json.loads(workflow_row[0])
+                if (workflow.get('run_id'),) in removed_runs:
+                    workflow.update(run_id=None, paused=True, error='输入条目已彻底删除，请恢复创作流程以重新生成。')
+                    c.execute("UPDATE meta SET value=? WHERE key='creation_workflow'", (dump(workflow),))
+            if c.execute("SELECT 1 FROM meta WHERE key='fine_outline_plan' AND instr(value, ?)", (entity_id,)).fetchone():
+                c.execute("DELETE FROM meta WHERE key='fine_outline_plan' OR key GLOB 'fine_outline_batch:*'")
+
+            # Undo is atomic by operation, so drop any group that could resurrect this identity.
+            snapshot_key = dump(entity_id) + ':'
+            c.execute('DELETE FROM operations WHERE instr(before_json, ?) OR instr(after_json, ?)', (snapshot_key, snapshot_key))
+            trigger = c.execute("SELECT sql FROM sqlite_master WHERE type='trigger' AND name='immutable_revision_delete'").fetchone()[0]
+            # This exception to immutability is confined to this transaction and this entity.
+            c.execute('DROP TRIGGER immutable_revision_delete')
+            c.execute('DELETE FROM revisions WHERE entity_id=?', (entity_id,))
+            c.execute(trigger)
+            c.execute('DELETE FROM entities WHERE id=?', (entity_id,))
+            return {**result, 'purged_run_ids': [run_id for (run_id,) in removed_runs]}
 
     def move(self, project_id, entity_id, data):
         with self.connect(project_id, True) as c:
@@ -401,11 +467,15 @@ class Store:
             row = c.execute('SELECT * FROM operations WHERE id=?', (operation_id,)).fetchone()
             if not row or row['undone_by']:
                 raise DomainError('操作不存在或已撤销', 409)
+            if row['kind'] == 'detach_purged_entity':
+                raise DomainError('彻底删除后的关联清理无法撤销。', 409)
             before, after = json.loads(row['before_json']), json.loads(row['after_json'])
             changes = {}
+            existing_ids = {row[0] for row in c.execute('SELECT id FROM entities')}
             for key, value in after.items():
                 self.expect(c, key, value['revision'])
-                changes[key] = before[key] or {**value, 'deleted': True}
+                snapshot = before[key] or {**value, 'deleted': True}
+                changes[key] = detach_entity_links(snapshot, lambda linked: isinstance(linked, str) and linked not in existing_ids)
             result = self.apply(c, changes, 'undo')
             c.execute('UPDATE operations SET undone_by=? WHERE id=?', (result['operation_id'], operation_id))
             return result

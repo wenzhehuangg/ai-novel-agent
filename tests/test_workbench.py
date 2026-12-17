@@ -10,7 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backend.main import create_app
-from backend.workflow import mock_entries
+from backend.workflow import mock_entries, read_workflow, save_workflow
 
 
 @pytest.fixture
@@ -82,16 +82,113 @@ def confirm_workflow(client, p, run, **options):
     return workflow_request(client, p, '/confirm', run_id=run['id'], entries=run['entries'], **options)
 
 
+def test_card_audit_reuses_canon_and_retries_only_missing_cards(client, monkeypatch):
+    p = project(client)
+    ally_name, faction_name = '黎沅', '观潮社'
+    ally = create(client, p, kind='character', title=f'{ally_name}的角色卡', status='Canon',
+                  attributes={'aliases': [ally_name]})
+    tasks = client.app.state.tasks
+    monkeypatch.setattr(tasks.providers, 'current', lambda: SimpleNamespace(configured=True))
+    requested = []
+    base_entries = mock_entries(1, '送信人调查钟楼。', None, None)
+    hero = next(row for row in base_entries if row['kind'] == 'character')
+    base_entries.append({**hero, 'key': 'duplicate_ally', 'title': ally_name})
+
+    async def fake_output(project_id, run_id, request, context, config):
+        system, user = [item['content'] for item in context['messages']]
+        if system.startswith('核对人物和世界观制卡'):
+            return json.dumps({'needs': [
+                {'name': ally_name, 'card_type': 'character', 'reason': '主角的盟友', 'source_key': hero['key']},
+                {'name': faction_name, 'card_type': 'faction', 'reason': '主角所在势力', 'source_key': hero['key']},
+                {'name': '隐修掌门', 'card_type': 'character', 'reason': '后续卷出场', 'required': False},
+            ]})
+        if system.startswith('只给 missing'):
+            missing = json.loads(user)['missing']
+            requested.append([row['name'] for row in missing])
+            if len(requested) == 1:
+                return 'invalid response'
+            return json.dumps({'entries': [{'key': missing[0]['key'], 'kind': 'world', 'title': faction_name,
+                                           'modules': {'rules': '记录潮汐与船期', 'power': '势力待定', 'places_factions': '钟楼'}}]})
+        return json.dumps({'entries': base_entries})
+
+    monkeypatch.setattr(tasks, 'compatible_output', fake_output)
+    workflow_request(client, p, '/start', stage=1, concept='送信人调查钟楼。', provider='compatible', confirm_before_generation=True)
+    draft = wait_workflow(client, p, 1)
+    assert draft['card_review']['error'] and draft['card_review']['scanned']
+    checklist = {row['name']: row for row in draft['card_review']['requirements']}
+    assert checklist[ally_name]['status'] == 'ambiguous' and checklist[ally_name]['matches'][0]['id'] == ally['id']
+    assert checklist[faction_name]['status'] == 'missing' and not checklist['隐修掌门']['required']
+    assert client.post(f'/api/projects/{p}/workflow/confirm', json={'run_id': draft['id'], 'entries': draft['entries']}).status_code == 409
+    next(row for row in draft['entries'] if row['key'] == hero['key'])['modules']['motivation'] = '作者保留的动机'
+    workflow_request(client, p, '/cards', run_id=draft['id'], entries=draft['entries'])
+    retried = wait_workflow(client, p, 1)
+    assert retried['id'] == draft['id'] and not retried['card_review']['error']
+    assert requested == [[faction_name], [faction_name]]
+    assert len(entities(client, p)) == 1
+    confirm_workflow(client, p, retried, card_matches={checklist[ally_name]['key']: ally['id']})
+    saved = {row['title']: row for row in entities(client, p)}
+    assert saved[faction_name]['attributes']['card_type'] == 'faction' and '隐修掌门' not in saved
+    assert ally_name not in saved
+    assert saved[hero['title']]['attributes']['writing_modules']['motivation'] == '作者保留的动机'
+    assert {link['target_id'] for link in saved[hero['title']]['attributes']['relationships']} >= {ally['id'], saved[faction_name]['id']}
+
+
+def test_generation_setup_scopes_chapter_options_and_saves_editable_modules(client, monkeypatch):
+    p = project(client)
+    create(client, p, kind='world', title='全书约束', status='Canon', attributes={
+        'guide_role': 'outline_constraints', 'writing_modules': {'target_words': 2600, 'viewpoint': '第一人称', 'style': '克制'}})
+    create(client, p, kind='arc', title='当前段', status='Canon', attributes={'planned_chapters': 4})
+    tasks = client.app.state.tasks
+    monkeypatch.setattr(tasks.providers, 'current', lambda: SimpleNamespace(configured=True))
+    prose_prompts = []
+
+    async def fake_output(project_id, run_id, request, context, config):
+        system, user = [item['content'] for item in context['messages']]
+        if '当前要写的章节' not in system:
+            rows = mock_entries(4, '', None, {'first': 1, 'count': 2})
+        else:
+            prose_prompts.append(user)
+            rows = mock_entries(5, '', {'title': f'第 {len(prose_prompts)} 章'}, None)
+        return json.dumps({'entries': rows})
+
+    monkeypatch.setattr(tasks, 'compatible_output', fake_output)
+    workflow_request(client, p, '/start', stage=4, concept='寻回故事的结尾。', provider='compatible',
+                     confirm_before_generation=True, fine_count=2, feedback='先写前两章。')
+    fine = wait_workflow(client, p, 4)
+    assert fine['fine_count'] == 2 and fine['feedback'] == '先写前两章。'
+    assert len(fine['entries']) == 2
+    fine['entries'][0]['modules']['hook'] = '门背后的钟停了。'
+    next_ = confirm_workflow(client, p, fine)
+    assert next_['workflow']['awaiting_input'] and next_['run'] is None and not prose_prompts
+    chapter = next(row for row in entities(client, p) if row['title'] == '第 1 章')
+    assert chapter['attributes']['writing_modules']['hook'] == '门背后的钟停了。'
+    assert '## 章末钩子' in chapter['body']
+
+    workflow_request(client, p, '/control', action='generate', run_id=None, feedback='写出临场感。',
+                     chapter_options={'target_words': 1800, 'scenes': '钟楼', 'required_events': '约定见面时间'})
+    first = wait_workflow(client, p, 5)
+    assert '目标字数：1800' in prose_prompts[0] and '叙事视角：第一人称' in prose_prompts[0]
+    assert all(text in prose_prompts[0] for text in ('写出临场感', '重点场景：钟楼', '必须保留的情节：约定见面时间'))
+    next_ = confirm_workflow(client, p, first)
+    assert next_['run'] is None and next_['workflow']['awaiting_input']
+    assert 'writing_modules' not in next(row for row in entities(client, p) if row['kind'] == 'manuscript')['attributes']
+    workflow_request(client, p, '/control', action='generate', run_id=None)
+    wait_workflow(client, p, 5)
+    assert '目标字数：2600' in prose_prompts[1] and '写出临场感' not in prose_prompts[1]
+
+
 def test_creation_workflow_saves_after_review_and_finishes_all_chapters(client):
     p = project(client)
     workflow_request(client, p, '/start', concept='送信的人要追回一封明天才会寄出的信。', provider='mock')
     idea = wait_workflow(client, p, 0)
     assert entities(client, p) == []
-    idea['entries'][0]['body'] = '作者确认的灵感。'
+    idea['entries'][0]['modules']['hook'] = '作者确认的灵感。'
     workflow_request(client, p, '/control', action='pause', run_id=idea['id'])
     paused = confirm_workflow(client, p, idea)
     assert paused['workflow']['paused'] and paused['workflow']['stage'] == 1 and paused['run'] is None
-    assert entities(client, p)[0]['body'] == '作者确认的灵感。'
+    saved_idea = entities(client, p)[0]
+    assert saved_idea['attributes']['writing_modules']['hook'] == '作者确认的灵感。'
+    assert '作者确认的灵感。' in saved_idea['body']
     workflow_request(client, p, '/control', action='resume', run_id=None)
     for stage, expected_kinds in [(1, {'world', 'character'}), (2, {'world'}),
                                   (3, {'book', 'volume', 'arc'}), (4, {'chapter'})]:
@@ -103,6 +200,9 @@ def test_creation_workflow_saves_after_review_and_finishes_all_chapters(client):
             assert len(run['entries']) == 6
             assert workflow_request(client, p)['workflow']['batch_done'] == 2
         next_ = confirm_workflow(client, p, run)
+        if stage == 3:
+            assert next_['workflow']['volume_card_review']
+            next_ = confirm_workflow(client, p, wait_workflow(client, p, 3))
         assert next_['workflow']['stage'] == stage + 1 and next_['run']['id'] != run['id']
     chapters = sorted((row for row in entities(client, p) if row['kind'] == 'chapter'), key=lambda row: row['order'])
     assert len(chapters) == 6
@@ -111,13 +211,250 @@ def test_creation_workflow_saves_after_review_and_finishes_all_chapters(client):
         assert workflow_request(client, p)['workflow']['chapter_title'] == chapter['title']
         assert sum(row['kind'] == 'manuscript' for row in entities(client, p)) == index
         result = confirm_workflow(client, p, draft)
-        assert result['workflow']['chapters_done'] == index + 1
+        if index < len(chapters) - 1:
+            assert result['workflow']['chapters_done'] == index + 1
         duplicate = client.post(f'/api/projects/{p}/workflow/confirm', json={'run_id': draft['id'], 'entries': draft['entries']})
         assert duplicate.status_code == 409
-    assert result['workflow']['stage'] == 6 and result['run'] is None
+    assert result['workflow']['stage'] == 4 and result['workflow']['volume_title'] == '当前卷'
+    last_arc = wait_workflow(client, p, 4)
+    assert [row['title'] for row in last_arc['entries']] == ['第 7 章']
+    confirm_workflow(client, p, last_arc)
+    result = confirm_workflow(client, p, wait_workflow(client, p, 5))
+    assert result['workflow']['stage'] == 3 and result['workflow']['arc_boundary'] and result['run'] is None
+    finished = workflow_request(client, p, '/control', action='finish_story', run_id=None)
+    assert finished['workflow']['stage'] == 6
     manuscripts = [row for row in entities(client, p) if row['kind'] == 'manuscript']
-    assert {row['chapter_id'] for row in manuscripts} == {row['id'] for row in chapters}
+    assert {row['chapter_id'] for row in manuscripts} == {row['id'] for row in entities(client, p) if row['kind'] == 'chapter'}
     assert all(row['finalized'] and row['status'] == 'Canon' for row in manuscripts)
+
+
+def test_rolling_outline_previews_extends_and_adopts_a_story_arc(client):
+    p = project(client)
+    workflow_request(client, p, '/start', stage=3, concept='侦探在废弃钟楼收到求助信。')
+    opening = wait_workflow(client, p, 3)
+    assert [row['kind'] for row in opening['entries']] == ['book', 'volume', 'arc', 'arc']
+    assert set(opening['entries'][0]['modules']) == {'direction', 'conflict', 'principles'}
+    assert set(opening['entries'][1]['modules']) == {'goal', 'conflict', 'turns', 'resolution'}
+    assert opening['entries'][2]['parent_ref'] == opening['entries'][3]['parent_ref'] == opening['entries'][1]['key']
+    opening['entries'][2]['chapter_count'] = 1
+    current_arc = confirm_workflow(client, p, opening)['workflow']['arc_id']
+    confirm_workflow(client, p, wait_workflow(client, p, 3))
+
+    fine = wait_workflow(client, p, 4)
+    assert [(row['title'], row['parent_ref']) for row in fine['entries']] == [('第 1 章', current_arc)]
+    result = confirm_workflow(client, p, fine, next_step='plan_ahead')
+    assert result['workflow']['outline_mode'] == 'preview'
+    preview = wait_workflow(client, p, 3)
+    assert [row['kind'] for row in preview['entries']] == ['volume', 'arc', 'arc']
+    reference_volume, reference_id, reference_last_arc = confirm_workflow(client, p, preview)['accepted_ids']
+    reference = next(row for row in entities(client, p) if row['id'] == reference_id)
+    assert reference['status'] == 'Draft' and reference['attributes']['guide_reference']
+
+    prose = wait_workflow(client, p, 5)
+    prose['entries'][0]['body'] = '作者修改：求助信其实来自钟楼守夜人。'
+    approved = confirm_workflow(client, p, prose)
+    manuscript_id = approved['accepted_ids'][0]
+    assert approved['workflow']['stage'] == 4 and approved['workflow']['arc_id'] != current_arc
+    current_arc = approved['workflow']['arc_id']
+    confirm_workflow(client, p, wait_workflow(client, p, 4))
+    boundary = confirm_workflow(client, p, wait_workflow(client, p, 5))
+    assert boundary['workflow']['arc_boundary'] and boundary['run'] is None
+    continuation = workflow_request(client, p, '/control', action='extend_arc', run_id=None)
+    extension = wait_workflow(client, p, 3)
+    assert extension['id'] == continuation['run']['id']
+    run = client.get(f'/api/projects/{p}/runs/{extension["id"]}').json()
+    assert manuscript_id in {row['id'] for row in run['context']['refs']}
+    assert reference_id not in {row['id'] for row in run['context']['refs']}
+    extension['entries'][0]['chapter_count'] = 1
+    assert confirm_workflow(client, p, extension)['accepted_ids'] == [current_arc]
+    next_outline = wait_workflow(client, p, 4)
+    assert [(row['title'], row['parent_ref']) for row in next_outline['entries']] == [('第 3 章', current_arc)]
+    confirm_workflow(client, p, next_outline)
+    confirm_workflow(client, p, wait_workflow(client, p, 5))
+
+    adopted = workflow_request(client, p, '/control', action='use_arc', run_id=None, arc_id=reference_id)
+    assert adopted['workflow']['arc_id'] == reference_id
+    confirm_workflow(client, p, wait_workflow(client, p, 3))
+    draft = wait_workflow(client, p, 4)
+    assert [row['title'] for row in draft['entries']] == ['第 4 章', '第 5 章']
+    assert all(row['parent_ref'] == reference_id for row in draft['entries'])
+    assert {row['id'] for row in entities(client, p) if row['status'] == 'Canon'} >= {reference_volume, reference_id, reference_last_arc}
+
+
+def test_deleting_volume_returns_fine_outline_to_outline_setup(client):
+    p = project(client)
+    workflow_request(client, p, '/start', stage=3, concept='作者正在修订已有大纲。', confirm_before_generation=True)
+    approved = confirm_workflow(client, p, wait_workflow(client, p, 3))
+    assert approved['workflow']['volume_card_review'] and approved['workflow']['awaiting_input']
+    workflow_request(client, p, '/control', action='generate', run_id=None)
+    approved = confirm_workflow(client, p, wait_workflow(client, p, 3))
+    assert approved['workflow']['stage'] == 4
+    volume = next(row for row in entities(client, p) if row['kind'] == 'volume')
+    response = client.post(f'/api/projects/{p}/entities/{volume["id"]}/delete', json={'expected_revision': volume['revision']})
+    assert response.status_code == 200
+    repaired = workflow_request(client, p)
+    assert repaired['workflow']['stage'] == 3 and repaired['workflow']['awaiting_input']
+    assert repaired['run'] is None and '上层大纲' in repaired['workflow']['return_note']
+    assert client.get('/api/projects').json()['projects'][0]['guide_step'] == 3
+    workflow_request(client, p, '/control', action='generate', run_id=None)
+    assert [row['kind'] for row in wait_workflow(client, p, 3)['entries']] == ['volume', 'arc', 'arc']
+
+
+def test_prose_confirmation_cannot_close_a_story_arc_early_and_legacy_progress_can_resume(client):
+    p = project(client)
+    workflow_request(client, p, '/start', stage=3, concept='从钟楼出发。')
+    confirm_workflow(client, p, wait_workflow(client, p, 3))
+    confirm_workflow(client, p, wait_workflow(client, p, 3))
+    fine = wait_workflow(client, p, 4)
+    start_arc = fine['entries'][0]['parent_ref']
+    confirm_workflow(client, p, fine)
+    prose = wait_workflow(client, p, 5)
+    invalid = client.post(f'/api/projects/{p}/workflow/confirm', json={
+        'run_id': prose['id'], 'entries': prose['entries'], 'next_step': 'arc_boundary'})
+    assert invalid.status_code == 422
+    kept = confirm_workflow(client, p, prose, prepare_next=True)
+    assert kept['workflow']['arc_id'] == start_arc and kept['workflow']['chapter_title'] == '第 2 章'
+    saved = entities(client, p)
+    next_arc = next(row['id'] for row in saved if row['kind'] == 'arc' and row['id'] != start_arc)
+    with client.app.state.store.connect(p, True) as db:
+        legacy = read_workflow(db)
+        legacy.update(stage=4, arc_id=next_arc, chapter_title=None, arc_boundary=False)
+        save_workflow(db, legacy)
+    late = workflow_request(client, p)['workflow']
+    assert not late['can_write_current'] and late['reopen_arc']['id'] == start_arc
+
+    resumed = workflow_request(client, p, '/control', action='reopen_arc', run_id=None, arc_id=start_arc)
+    assert resumed['workflow']['stage'] == 5 and resumed['workflow']['chapter_title'] == '第 2 章' and resumed['run'] is None
+    assert entities(client, p) == saved
+
+
+def test_volume_card_audit_checks_every_confirmed_arc_before_fine_outline(client, monkeypatch):
+    p = project(client)
+    unrelated = create(client, p, kind='book', title='旧作品方向', status='Canon')
+    ally = create(client, p, kind='character', title='守夜人', body='旧城区的看守。', status='Canon')
+    place = create(client, p, title='钟楼', body='仍在使用的钟楼。', status='Canon')
+    tasks = client.app.state.tasks
+    monkeypatch.setattr(tasks.providers, 'current', lambda: SimpleNamespace(configured=True))
+    seen = []
+    prompts = []
+
+    async def fake_output(project_id, run_id, request, context, config):
+        system, user = [item['content'] for item in context['messages']]
+        if system.startswith('核对人物和世界观制卡'):
+            outline = json.loads(user)['outline']
+            seen.extend(row['key'] for row in outline)
+            first, second = [row['key'] for row in outline if row['kind'] == 'arc']
+            return json.dumps({'needs': [], 'state_changes': [
+                {'arc_id': first, 'card_id': ally['id'], 'change': '守夜人加入调查。'},
+                {'arc_id': second, 'card_id': ally['id'], 'change': '守夜人离开旧城。'},
+                {'arc_id': second, 'card_id': place['id'], 'change': '钟楼被烧毁。'},
+                {'arc_id': unrelated['id'], 'card_id': place['id'], 'change': '不在本卷的变化。'},
+            ]})
+        if '每章只写一条 chapter' in system:
+            prompts.append(user)
+            return json.dumps({'entries': mock_entries(4, '', None, {'first': 1, 'count': 1})})
+        if '当前要写的章节' in system:
+            return json.dumps({'entries': mock_entries(5, '', {'title': '第 1 章'}, None)})
+        spec = {'mode': 'opening', 'needs_book': False, 'needs_volume': True, 'whole_volume': True}
+        rows = mock_entries(3, '调查被封的旧城。', None, None, spec)
+        rows[1]['chapter_count'] = 1
+        return json.dumps({'entries': rows})
+
+    monkeypatch.setattr(tasks, 'compatible_output', fake_output)
+    workflow_request(client, p, '/start', stage=3, concept='调查被封的旧城。', provider='compatible', confirm_before_generation=True)
+    volume = confirm_workflow(client, p, wait_workflow(client, p, 3))
+    assert volume['workflow']['volume_card_review'] and volume['workflow']['awaiting_input']
+    assert volume['run'] is None
+    workflow_request(client, p, '/control', action='generate', run_id=None)
+    checklist = wait_workflow(client, p, 3)
+    assert set(seen) == {row['id'] for row in entities(client, p) if row['kind'] in {'volume', 'arc'}}
+    assert unrelated['id'] not in seen and checklist['entries'] == []
+    proposals = checklist['card_review']['state_changes']
+    assert len(proposals) == 3 and all(row['arc_title'] for row in proposals)
+    first = next(row for row in proposals if row['change'] == '守夜人加入调查。')
+    ignored = next(row for row in proposals if row['card_id'] == place['id'])
+
+    def saved(card):
+        return next(row for row in entities(client, p) if row['id'] == card['id'])
+
+    assert 'story_states' not in saved(ally)['attributes']
+    next_ = confirm_workflow(client, p, checklist, state_edits={first['key']: '守夜人公开加入调查。', ignored['key']: ''})
+    assert next_['workflow']['stage'] == 4 and next_['workflow']['awaiting_input']
+    assert saved(ally)['body'] == ally['body'] and 'story_states' not in saved(place)['attributes']
+    assert [row['status'] for row in saved(ally)['attributes']['story_states']] == ['planned', 'planned']
+    workflow_request(client, p, '/control', action='generate', run_id=None)
+    confirm_workflow(client, p, wait_workflow(client, p, 4))
+    assert '本弧预期收束状态' in prompts[0] and '守夜人公开加入调查' in prompts[0] and '守夜人离开旧城' not in prompts[0]
+    workflow_request(client, p, '/control', action='generate', run_id=None)
+    next_ = confirm_workflow(client, p, wait_workflow(client, p, 5))
+    assert next_['workflow']['stage'] == 4 and next_['workflow']['arc_id'] != first['arc_id']
+    assert [row['status'] for row in saved(ally)['attributes']['story_states']] == ['active', 'planned']
+    workflow_request(client, p, '/control', action='generate', run_id=None)
+    wait_workflow(client, p, 4)
+    assert '已发生的剧情状态' in prompts[1] and '守夜人公开加入调查' in prompts[1] and '守夜人离开旧城' in prompts[1]
+
+
+def test_deleting_current_chapter_returns_manuscript_to_fine_setup(client):
+    p = project(client)
+    arc = create(client, p, kind='arc', title='故事弧', status='Canon', attributes={'planned_chapters': 2})
+    chapter = create(client, p, kind='chapter', title='第 1 章', parent_id=arc['id'], status='Canon',
+                     attributes={'guide_parent': arc['id'], 'guide_slot': 1})
+    later = create(client, p, kind='chapter', title='第 2 章', parent_id=arc['id'], status='Canon',
+                   attributes={'guide_parent': arc['id'], 'guide_slot': 2})
+    workflow_request(client, p, '/start', stage=5, concept='等候下一章。')
+    manuscript = wait_workflow(client, p, 5)
+    response = client.post(f'/api/projects/{p}/entities/{chapter["id"]}/delete', json={'expected_revision': chapter['revision']})
+    assert response.status_code == 200
+    repaired = workflow_request(client, p)
+    assert repaired['workflow']['stage'] == 4 and repaired['workflow']['awaiting_input'] and repaired['run'] is None
+    assert client.get(f'/api/projects/{p}/runs/{manuscript["id"]}').json()['status'] == 'cancelled'
+    workflow_request(client, p, '/control', action='generate', run_id=None)
+    regenerated = wait_workflow(client, p, 4)
+    assert [row['title'] for row in regenerated['entries']] == ['第 1 章']
+    approved = confirm_workflow(client, p, regenerated)
+    replacement = next(row for row in entities(client, p) if row['id'] in approved['accepted_ids'])
+    assert replacement['order'] < later['order']
+    assert wait_workflow(client, p, 5)['entries'][0]['title'] == '第 1 章'
+
+
+def test_rolling_outline_can_adopt_a_legacy_arc_without_changing_later_plans(client):
+    p = project(client)
+    book = create(client, p, kind='book', title='旧总纲', status='Canon')
+    current = create(client, p, kind='arc', title='正在写的旧故事弧', parent_id=book['id'], status='Canon', attributes={'planned_chapters': 2})
+    future = create(client, p, kind='arc', title='后续旧计划', parent_id=book['id'], status='Canon', attributes={'planned_chapters': 20})
+    chapter = create(client, p, kind='chapter', title='第 1 章', parent_id=current['id'], status='Canon')
+    saved = create(client, p, kind='manuscript', title='手写正文', chapter_id=chapter['id'], body='作者已经写好的情节。')
+    existing = workflow_request(client, p, '/start', stage=5, concept='旧项目的核心冲突。')
+    assert existing['run'] is None and not existing['workflow']['rolling_outline']
+    assert existing['workflow']['suggested_arc_id'] == current['id']
+    reference = workflow_request(client, p, '/control', action='reference_arc', run_id=None, arc_id=future['id'])
+    assert reference['updated_ids'] == [future['id']] and reference['run'] is None
+    resumed = workflow_request(client, p, '/control', action='use_arc', run_id=None, arc_id=current['id'])
+    assert resumed['workflow']['stage'] == 5 and resumed['run'] is None
+    assert '手写正文' in resumed['workflow']['error']
+    entries = {row['id']: row for row in entities(client, p)}
+    assert entries[future['id']]['status'] == 'Draft' and entries[future['id']]['attributes']['guide_reference']
+    assert entries[future['id']]['body'] == future['body'] and entries[saved['id']] == saved
+    response = client.post(f'/api/projects/{p}/entities/{saved["id"]}/finalize', json={'expected_revision': saved['revision']})
+    assert response.status_code == 200
+    workflow_request(client, p, '/control', action='retry', run_id=None)
+    proposal = wait_workflow(client, p, 4)
+    assert [(row['title'], row['parent_ref']) for row in proposal['entries']] == [('第 2 章', current['id'])]
+
+
+def test_legacy_prose_can_be_confirmed_and_switched_to_rolling_outline(client):
+    p = project(client)
+    arc = create(client, p, kind='arc', title='第一段旧大纲', status='Canon', attributes={'planned_chapters': 1})
+    future = create(client, p, kind='arc', title='第二段旧大纲', status='Canon', attributes={'planned_chapters': 1}, order=2048)
+    chapter = create(client, p, kind='chapter', title='第 1 章', status='Canon', parent_id=arc['id'])
+    create(client, p, kind='chapter', title='第 2 章', status='Canon', parent_id=future['id'])
+    workflow_request(client, p, '/start', stage=5, concept='调查消失的邮差。')
+    draft = wait_workflow(client, p, 5)
+    assert draft['entries'][0]['title'] == '第 1 章'
+    result = confirm_workflow(client, p, draft, next_step='adopt_arc', arc_id=arc['id'])
+    assert result['workflow']['arc_id'] == arc['id'] and result['workflow']['arc_boundary'] and result['run'] is None
+    prose = [row for row in entities(client, p) if row['kind'] == 'manuscript']
+    assert len(prose) == 1 and prose[0]['chapter_id'] == chapter['id'] and prose[0]['finalized']
 
 
 def test_creation_workflow_redoes_stale_draft_and_allows_skipping_a_stage(client):
@@ -194,6 +531,7 @@ def test_creation_workflow_recovers_world_aliases_without_replacing_existing_ide
     assert workflow_request(client, p)['run']['recovery_available']
     recovered = workflow_request(client, p, '/control', action='recover', run_id=run['id'])['run']
     assert recovered['id'] == run['id'] and recovered['status'] == 'awaiting_review'
+    assert not recovered['card_review']['scanned']
     assert [(row['kind'], row['title'], row['body']) for row in recovered['entries'][-2:]] == [
         ('world', '手艺人公会', '公会在雨季开市。'), ('idea', '主线伏笔', '第一位顾客带来了坏掉的阵盘。')]
     assert entities(client, p) == [idea]
@@ -327,6 +665,62 @@ def test_delete_keeps_children_and_unassigns_prose(client):
     assert state[scene['id']]['parent_id'] is None
     assert state[prose['id']]['chapter_id'] is None
     assert not state[prose['id']]['deleted']
+
+
+def test_purge_only_trashed_item_and_removes_its_history_and_proposals(client):
+    p = project(client)
+    chapter = create(client, p, kind='chapter', title='废弃章节', body='先前的内容')
+    chapter = edit(client, p, chapter, body='准备删除的内容').json()['entities'][0]
+    scene = create(client, p, kind='scene', parent_id=chapter['id'], body='仍然有用的场景')
+    prose = create(client, p, kind='manuscript', chapter_id=chapter['id'], body='要保留的正文')
+    related = create(client, p, kind='world', title='相关设定', body='要保留的设定',
+                     attributes={'relationships': [{'target_id': chapter['id'], 'type': '相关', 'notes': ''}]})
+    proposal = wait(client, p, task(client, p, chapter, 'outline'))
+    assert proposal['status'] == 'awaiting_review'
+    base = f'/api/projects/{p}/entities/{chapter["id"]}'
+    assert client.post(base + '/purge', json={'expected_revision': chapter['revision']}).status_code == 409
+    removed = client.post(base + '/delete', json={'expected_revision': chapter['revision']}).json()
+    assert client.post(base + '/purge', json={'expected_revision': chapter['revision']}).status_code == 409
+    trashed = client.get(base).json()
+    assert trashed['deleted'] and len(client.get(base + '/history').json()) == 3
+
+    result = client.post(base + '/purge', json={'expected_revision': trashed['revision']})
+    assert result.status_code == 200, result.text
+    assert result.json()['purged_run_ids'] == [proposal['id']]
+    assert client.get(base).status_code == client.get(base + '/history').status_code == 404
+    assert client.get(f'/api/projects/{p}/runs/{proposal["id"]}').status_code == 404
+    assert client.post(f'/api/projects/{p}/operations/{removed["operation_id"]}/undo').status_code == 409
+    assert client.post(f'/api/projects/{p}/operations/{result.json()["operation_id"]}/undo').status_code == 409
+    current = {row['id']: row for row in entities(client, p)}
+    assert current[scene['id']]['parent_id'] is None and current[scene['id']]['body'] == scene['body']
+    assert current[prose['id']]['chapter_id'] is None and current[prose['id']]['body'] == prose['body']
+    assert current[related['id']]['attributes']['relationships'] == []
+    restored = client.post(f'/api/projects/{p}/entities/{related["id"]}/restore',
+                           json={'expected_revision': current[related['id']]['revision'], 'revision': 1})
+    assert restored.status_code == 200, restored.text
+    assert restored.json()['entities'][0]['attributes']['relationships'] == []
+
+    with client.app.state.store.connect(p, True) as db:
+        assert not db.execute('PRAGMA foreign_key_check').fetchall()
+        assert db.execute('SELECT COUNT(*) FROM revisions WHERE entity_id=?', (chapter['id'],)).fetchone()[0] == 0
+        with pytest.raises(sqlite3.IntegrityError, match='immutable'):
+            db.execute('DELETE FROM revisions WHERE entity_id=?', (related['id'],))
+
+
+def test_purging_input_pauses_guided_review_and_allows_regeneration(client):
+    p = project(client)
+    source = create(client, p, kind='world', title='要移除的设定', status='Canon')
+    workflow_request(client, p, '/start', stage=3, concept='修钟匠的旅程。')
+    draft = wait_workflow(client, p, 3)
+    base = f'/api/projects/{p}/entities/{source["id"]}'
+    assert client.post(base + '/delete', json={'expected_revision': source['revision']}).status_code == 200
+    trashed = client.get(base).json()
+    purged = client.post(base + '/purge', json={'expected_revision': trashed['revision']})
+    assert purged.status_code == 200 and draft['id'] in purged.json()['purged_run_ids']
+    paused = workflow_request(client, p)
+    assert paused['workflow']['paused'] and paused['run'] is None
+    workflow_request(client, p, '/control', action='resume', run_id=None)
+    assert wait_workflow(client, p, 3)['id'] != draft['id']
 
 
 def test_mock_proposal_never_writes_until_accept_and_is_idempotent(client):

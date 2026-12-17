@@ -21,7 +21,8 @@ from .storage import DomainError, Store, dump
 from .provider_settings import ProviderSettings
 from .diagnostics import Diagnostics
 from .tasks import DEFAULTS, TASK_LABELS, Tasks
-from .workflow import CreationWorkflow, WorkflowControl, WorkflowReview, WorkflowStart
+from .workflow import CardRetry, CreationWorkflow, WorkflowControl, WorkflowReview, WorkflowStart
+from .writing_modules import MODULE_FIELDS
 
 
 class ProjectUpdate(StrictModel):
@@ -70,7 +71,7 @@ def create_app(data_dir: Path | None = None):
             await asyncio.gather(*workers, return_exceptions=True)
         debug.handler.close()
 
-    app = FastAPI(title='Novel Workbench', version='0.2.0', lifespan=lifespan)
+    app = FastAPI(title='Novel Workbench', version='0.2.1', lifespan=lifespan)
     app.state.store, app.state.tasks = store, tasks
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=['127.0.0.1', 'localhost', 'testserver'])
 
@@ -134,7 +135,8 @@ def create_app(data_dir: Path | None = None):
             provider = providers.current().public()
         except DomainError:
             provider = {'base_url': '', 'model': '', 'configured': False, 'has_key': False, 'source': 'unreadable'}
-        return {'token': csrf, 'version': app.version, 'tasks': TASK_LABELS, 'provider': provider, 'debug': debug.settings()}
+        return {'token': csrf, 'version': app.version, 'tasks': TASK_LABELS, 'provider': provider,
+                'debug': debug.settings(), 'writing_modules': MODULE_FIELDS}
 
     @app.get('/api/debug/settings')
     def debug_settings():
@@ -236,6 +238,15 @@ def create_app(data_dir: Path | None = None):
     def delete(project_id: str, entity_id: str, data: RevisionInput):
         return store.remove(project_id, entity_id, data.expected_revision)
 
+    @app.post('/api/projects/{project_id}/entities/{entity_id}/purge')
+    async def purge(project_id: str, entity_id: str, data: RevisionInput):
+        result = store.purge(project_id, entity_id, data.expected_revision)
+        for run_id in result['purged_run_ids']:
+            worker = tasks.workers.get(run_id)
+            if worker:
+                worker.cancel()
+        return result
+
     @app.post('/api/projects/{project_id}/entities/{entity_id}/move')
     def move(project_id: str, entity_id: str, data: MoveInput):
         return store.move(project_id, entity_id, data)
@@ -311,6 +322,10 @@ def create_app(data_dir: Path | None = None):
     async def confirm_workflow(project_id: str, data: WorkflowReview):
         return workflow.review(project_id, data)
 
+    @app.post('/api/projects/{project_id}/workflow/cards')
+    async def retry_workflow_cards(project_id: str, data: CardRetry):
+        return workflow.retry_cards(project_id, data)
+
     @app.post('/api/projects/{project_id}/runs')
     async def start_run(project_id: str, data: TaskInput):
         return tasks.start(project_id, data)
@@ -338,7 +353,12 @@ def create_app(data_dir: Path | None = None):
             previous = None
             sequence = 0
             while not await request.is_disconnected():
-                value = tasks.get(project_id, run_id)
+                try:
+                    value = tasks.get(project_id, run_id)
+                except DomainError as error:
+                    if error.code == 404:
+                        return
+                    raise
                 encoded = dump(value)
                 if encoded != previous:
                     sequence += 1

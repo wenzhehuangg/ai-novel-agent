@@ -82,57 +82,174 @@ test("one concept produces one review at a time through the final chapter", asyn
     name: "确认并继续",
     exact: true,
   });
+  const generate = writing.getByRole("button", {
+    name: "开始生成",
+    exact: true,
+  });
+  const checkVolumeCards = writing.getByRole("button", {
+    name: "开始核对制卡",
+  });
+  const confirmCards = writing.getByRole("button", {
+    name: "确认制卡并进入细纲",
+  });
   await writing.getByLabel("你的小说概念").fill("钟倒转时，雨水就倒流。");
   await writing.getByLabel("生成模型").selectOption("mock");
   await writing.getByRole("button", { name: "开始创作" }).click();
   await expect(confirm).toHaveCount(1);
   await expect(page.getByText("创作助手", { exact: true })).toHaveCount(0);
-  await writing.getByLabel("草案内容").fill("作者补充：只有主角记得上一分钟。");
+  await writing.getByLabel("核心看点").fill("作者补充：只有主角记得上一分钟。");
   await page.getByRole("button", { name: "人物", exact: true }).click();
   await expect(writing).toHaveCount(0);
   await page.getByRole("button", { name: "创作引导", exact: true }).click();
-  await expect(writing.getByLabel("草案内容")).toHaveValue(
+  await expect(writing.getByLabel("核心看点")).toHaveValue(
     "作者补充：只有主角记得上一分钟。",
   );
   await confirm.click();
   await expect(
     writing.getByRole("heading", { name: "世界观和人物" }),
   ).toBeVisible();
-  await expect(writing.getByLabel("草案标题")).toHaveCount(2);
+  await expect(writing.getByLabel("草案标题")).toHaveCount(0);
+  await expect(writing.getByLabel("生成修改建议")).toBeVisible();
   await page.getByRole("button", { name: /创意与目标/ }).click();
-  await expect(page.getByRole("textbox", { name: "正文编辑器" })).toContainText(
-    "只有主角记得上一分钟",
+  await expect(page.getByLabel("核心看点")).toHaveValue(
+    "作者补充：只有主角记得上一分钟。",
   );
+  await page.getByLabel("核心看点").fill("作者定稿：主角能记得上一分钟。");
+  await page.getByRole("button", { name: "保存", exact: true }).click();
+  await expect(page.locator(".save-status")).toContainText("已保存");
   await expect(page.getByText("创作助手", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "创作引导", exact: true }).click();
   for (const name of [
     "世界观和人物",
     "初步大纲约束",
     "大纲",
+    "本卷设定与人物审核",
     "细纲",
     "第 1 章",
     "第 2 章",
+    "细纲",
+    "第 3 章",
   ]) {
     await expect(
       writing.getByRole("heading", { name, exact: true }),
     ).toBeVisible();
+    if (name === "世界观和人物")
+      await writing.getByLabel("生成修改建议").fill("让主要势力彼此有制衡。");
+    if (name === "第 1 章")
+      await writing.getByLabel("本章目标字数").fill("1800");
+    await (name === "本卷设定与人物审核" ? checkVolumeCards : generate).click();
+    if (name === "世界观和人物") {
+      const list = writing.getByRole("list", { name: "待审条目" });
+      await expect(list.getByRole("button")).toHaveCount(4);
+      await expect(
+        writing.getByRole("region", { name: "制卡核对清单" }),
+      ).toContainText("巡夜队");
+      await expect(writing.getByLabel("草案标题")).toHaveCount(0);
+      await list.getByRole("button", { name: /人物 主角/ }).click();
+      const detail = page.getByRole("dialog");
+      await detail
+        .getByRole("textbox", { name: "动机", exact: true })
+        .fill("作者设定的动机");
+      await detail.getByRole("button", { name: "返回列表" }).click();
+      await list.getByRole("button", { name: /人物 主角/ }).click();
+      await expect(
+        detail.getByRole("textbox", { name: "动机", exact: true }),
+      ).toHaveValue("作者设定的动机");
+      await detail.getByRole("button", { name: "返回列表" }).click();
+    }
+    if (name === "大纲") {
+      const list = writing.getByRole("list", { name: "待审条目" });
+      await expect(list.getByRole("button")).toHaveCount(4);
+      await list.getByRole("button", { name: /卷纲 当前卷/ }).click();
+      await expect(
+        page
+          .getByRole("dialog")
+          .getByRole("textbox", { name: "本卷目标", exact: true }),
+      ).toBeVisible();
+      await page
+        .getByRole("dialog")
+        .getByRole("button", { name: "返回列表" })
+        .click();
+    }
+    if (name === "第 1 章") {
+      await expect(writing.getByLabel("全章正文")).toBeVisible();
+      await expect(
+        writing.getByRole("button", { name: /收束当前段|提前结束故事弧/ }),
+      ).toHaveCount(0);
+    }
+    if (name === "本卷设定与人物审核") {
+      await expect(
+        writing.getByRole("region", { name: "制卡核对清单" }),
+      ).toBeVisible();
+      await expect(generate).toHaveCount(0);
+      const states = writing.getByRole("region", { name: "故事弧状态变更" });
+      await expect(
+        states.getByText("开篇故事弧", { exact: true }),
+      ).toBeVisible();
+      await states
+        .getByRole("textbox", { name: "守夜人", exact: true })
+        .fill("守夜人公开加入调查。");
+    }
     const approval =
       name === "细纲"
-        ? writing.getByRole("button", { name: "确认并开始正文", exact: true })
-        : confirm;
+        ? writing.getByRole("button", { name: "确认并进入正文", exact: true })
+        : name === "本卷设定与人物审核"
+          ? confirmCards
+          : confirm;
     await expect(approval).toHaveCount(1);
     await expect(
       guide.getByRole("button", { name: "下一步", exact: true }),
     ).toHaveCount(0);
-    await approval.click();
+    if (name === "第 1 章") {
+      await writing.getByRole("button", { name: "确认并预拟下一卷" }).click();
+      const previewHeading = writing.getByRole("heading", {
+        name: "预拟下一卷大纲",
+      });
+      await expect(previewHeading).toBeVisible();
+      await expect(
+        writing.getByRole("heading", { name: "第 1 章", exact: true }),
+      ).toHaveCount(0);
+      await writing.getByRole("button", { name: "生成下一卷参考大纲" }).click();
+      await expect(
+        writing.getByRole("list", { name: "待审条目" }).getByRole("button"),
+      ).toHaveCount(3);
+      await expect(previewHeading).toBeVisible();
+      await writing.getByRole("button", { name: "保存为大纲参考" }).click();
+      await expect(
+        writing.getByRole("heading", { name: "第 2 章", exact: true }),
+      ).toBeVisible();
+    } else {
+      await approval.click();
+    }
   }
+  await expect(
+    writing.getByRole("heading", { name: "这一卷写完了" }),
+  ).toBeVisible();
+  await writing.getByRole("button", { name: "生成下一卷大纲" }).click();
+  await expect(
+    writing.getByRole("list", { name: "待审条目" }).getByRole("button"),
+  ).toHaveCount(3);
+  await confirm.click();
+  await checkVolumeCards.click();
+  await confirmCards.click();
+  for (const name of ["细纲", "第 4 章", "第 5 章", "细纲", "第 6 章"]) {
+    await expect(
+      writing.getByRole("heading", { name, exact: true }),
+    ).toBeVisible();
+    await generate.click();
+    await (
+      name === "细纲"
+        ? writing.getByRole("button", { name: "确认并进入正文" })
+        : confirm
+    ).click();
+  }
+  await expect(
+    writing.getByRole("heading", { name: "这一卷写完了" }),
+  ).toBeVisible();
+  await writing.getByRole("button", { name: "全书完结", exact: true }).click();
   await expect(
     page.getByText("全书正文已完成审核", { exact: true }),
   ).toBeVisible();
-  await expect(page.getByRole("textbox", { name: "正文编辑器" })).toContainText(
-    "模拟正文",
-  );
-  await expect(page.getByLabel("条目标题")).toHaveValue("第 2 章");
 });
 
 test("a ten-chapter outline review offers writing or another outline round", async ({
@@ -149,7 +266,7 @@ test("a ten-chapter outline review offers writing or another outline round", asy
   const outline = await page.request.post(`/api/projects/${id}/entities`, {
     headers,
     data: {
-      kind: "book",
+      kind: "arc",
       title: "十二章大纲",
       status: "Canon",
       attributes: { planned_chapters: 12 },
@@ -164,7 +281,7 @@ test("a ten-chapter outline review offers writing or another outline round", asy
   await page.reload();
   const writing = page.getByRole("region", { name: "AI 自动创作" });
   const write = writing.getByRole("button", {
-    name: "确认并开始正文",
+    name: "确认并进入正文",
     exact: true,
   });
   const continueOutline = writing.getByRole("button", {
@@ -176,20 +293,215 @@ test("a ten-chapter outline review offers writing or another outline round", asy
   ).toBeVisible();
   await expect(write).toBeVisible();
   await continueOutline.click();
+  await writing.getByLabel("本轮生成章数").fill("2");
+  await writing.getByRole("button", { name: "开始生成", exact: true }).click();
   await expect(
     writing.getByText("本轮已生成 2 / 2 章", { exact: false }),
   ).toBeVisible();
   await expect(
-    writing.getByText("章节细纲 · 第 11 章", { exact: true }),
+    writing.getByRole("button", { name: /章节细纲 第 11 章/ }),
   ).toBeVisible();
   await expect(continueOutline).toHaveCount(0);
   await write.click();
+  await writing.getByRole("button", { name: "开始生成", exact: true }).click();
   await expect(
     writing.getByRole("heading", { name: "第 1 章", exact: true }),
   ).toBeVisible();
+  await writing
+    .getByRole("button", { name: "确认本章并切换到分段大纲" })
+    .click();
   await expect(
-    writing.getByRole("button", { name: "确认并继续", exact: true }),
+    writing.getByRole("heading", { name: "第 2 章", exact: true }),
   ).toBeVisible();
+  await expect(
+    writing.getByText("当前故事弧 · 十二章大纲", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    writing.getByRole("button", { name: "开始生成", exact: true }),
+  ).toBeVisible();
+});
+
+test("fine outlines and a reference volume can be planned without generating prose", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const title = "提前规划验收 · " + Date.now();
+  await newProject(page, title);
+  const project = page.getByLabel("当前项目");
+  await expect(project.locator("option:checked")).toHaveText(title);
+  const id = await project.inputValue();
+  const { token } = await (await page.request.get("/api/session")).json();
+  const headers = { "X-Workbench-Token": token };
+  const start = await page.request.post(`/api/projects/${id}/workflow/start`, {
+    headers,
+    data: {
+      stage: 3,
+      concept: "从钟楼出发。",
+      provider: "mock",
+      confirm_before_generation: true,
+    },
+  });
+  expect(start.ok()).toBeTruthy();
+  await page.reload();
+  const writing = page.getByRole("region", { name: "AI 自动创作" });
+  const generate = writing.getByRole("button", {
+    name: "开始生成",
+    exact: true,
+  });
+  const toProse = writing.getByRole("button", { name: "确认并进入正文" });
+  const planFine = writing.getByRole("button", {
+    name: "继续生成细纲",
+    exact: true,
+  });
+  await writing
+    .getByRole("button", { name: "确认并继续", exact: true })
+    .click();
+  await writing.getByRole("button", { name: "开始核对制卡" }).click();
+  await writing.getByRole("button", { name: "确认制卡并进入细纲" }).click();
+  await generate.click();
+  await toProse.click();
+  await planFine.click();
+  await expect(
+    writing.getByText("细纲规划 · 本卷收束故事弧", { exact: true }),
+  ).toBeVisible();
+  const backToVolume = writing.getByRole("button", {
+    name: "回卷纲",
+    exact: true,
+  });
+  const fineCount = writing.getByLabel("本轮生成章数");
+  const feedback = writing.getByLabel("生成修改建议");
+  await fineCount.fill("2");
+  await feedback.fill("细纲保留来信的伏笔。");
+  await backToVolume.click();
+  await expect(
+    writing.getByRole("heading", { name: "预拟下一卷大纲" }),
+  ).toBeVisible();
+  await expect(feedback).toHaveValue("");
+  await writing.getByRole("button", { name: "返回细纲设置" }).click();
+  await expect(fineCount).toHaveValue("2");
+  await expect(feedback).toHaveValue("细纲保留来信的伏笔。");
+  await backToVolume.click();
+  await writing.getByRole("button", { name: "生成下一卷参考大纲" }).click();
+  await writing.getByRole("button", { name: "保存为大纲参考" }).click();
+  await expect(
+    writing.getByText("细纲规划 · 本卷收束故事弧", { exact: true }),
+  ).toBeVisible();
+  await expect(fineCount).toHaveValue("2");
+  await expect(feedback).toHaveValue("细纲保留来信的伏笔。");
+  await writing.getByRole("button", { name: "返回正文设置" }).click();
+  await expect(
+    writing.getByRole("heading", { name: "第 1 章", exact: true }),
+  ).toBeVisible();
+  await planFine.click();
+  await generate.click();
+  await expect(writing.getByLabel("草案标题")).toHaveValue("第 3 章");
+  await toProse.click();
+  await expect(planFine).toHaveCount(0);
+  await writing
+    .getByRole("button", { name: "预拟下一卷", exact: true })
+    .click();
+  await writing.getByRole("button", { name: "生成下一卷参考大纲" }).click();
+  await writing.getByRole("button", { name: "保存为大纲参考" }).click();
+  await expect(
+    writing.getByRole("heading", { name: "第 1 章", exact: true }),
+  ).toBeVisible();
+  const { entities } = await (
+    await page.request.get(`/api/projects/${id}/entities`, { headers })
+  ).json();
+  expect(
+    entities.filter((row: { kind: string }) => row.kind === "manuscript"),
+  ).toHaveLength(0);
+  expect(
+    entities.some(
+      (row: { kind: string; status: string }) =>
+        row.kind === "volume" && row.status === "Draft",
+    ),
+  ).toBeTruthy();
+});
+
+test("deleting the active volume takes the guide from fine outline back to outline", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const title = "大纲缺失回退验收 · " + Date.now();
+  await newProject(page, title);
+  const project = page.getByLabel("当前项目");
+  await expect(project.locator("option:checked")).toHaveText(title);
+  const id = await project.inputValue();
+  const session = await (await page.request.get("/api/session")).json();
+  const start = await page.request.post(`/api/projects/${id}/workflow/start`, {
+    headers: { "X-Workbench-Token": session.token },
+    data: {
+      stage: 3,
+      concept: "在钟楼追查一封信。",
+      confirm_before_generation: true,
+    },
+  });
+  expect(start.ok()).toBeTruthy();
+  await page.reload();
+  const writing = page.getByRole("region", { name: "AI 自动创作" });
+  await writing
+    .getByRole("button", { name: "确认并继续", exact: true })
+    .click();
+  await writing.getByRole("button", { name: "开始核对制卡" }).click();
+  await writing.getByRole("button", { name: "确认制卡并进入细纲" }).click();
+  await expect(
+    writing.getByRole("heading", { name: "细纲", exact: true }),
+  ).toBeVisible();
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.getByRole("button", { name: "移入回收站 当前卷" }).click();
+  await expect(
+    writing.getByRole("heading", { name: "大纲", exact: true }),
+  ).toBeVisible();
+  await expect(writing.getByText(/当前上层大纲已缺失/)).toBeVisible();
+  await expect(
+    writing.getByRole("button", { name: "开始生成", exact: true }),
+  ).toBeVisible();
+});
+
+test("sidebar deletion and permanent trash deletion preserve another entry's draft", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await newProject(page, "条目回收站验收 · " + Date.now());
+  await newEntity(page, "world", "准备删除的设定");
+  await newEntity(page, "world", "继续编辑的设定");
+  const editor = page.getByRole("textbox", { name: "正文编辑器" });
+  await editor.fill("保留这份未保存草稿。");
+  await expect(
+    page.getByRole("button", { name: "移入回收站", exact: true }),
+  ).toHaveCount(0);
+  const deleteFromSidebar = page.getByRole("button", {
+    name: "移入回收站 准备删除的设定",
+    exact: true,
+  });
+  const softConfirm = page.waitForEvent("dialog").then(async (dialog) => {
+    expect(dialog.message()).toContain("将「准备删除的设定」移入回收站");
+    await dialog.accept();
+  });
+  await deleteFromSidebar.click();
+  await softConfirm;
+  await expect(deleteFromSidebar).toHaveCount(0);
+  await expect(editor).toContainText("保留这份未保存草稿");
+
+  await page.getByRole("button", { name: "回收站", exact: true }).click();
+  const purge = page.getByRole("button", {
+    name: "彻底删除 准备删除的设定",
+    exact: true,
+  });
+  await expect(purge).toBeVisible();
+  page.once("dialog", (dialog) => dialog.dismiss());
+  await purge.click();
+  await expect(purge).toBeVisible();
+  const permanentConfirm = page.waitForEvent("dialog").then(async (dialog) => {
+    expect(dialog.message()).toContain("无法撤销");
+    await dialog.accept();
+  });
+  await purge.click();
+  await permanentConfirm;
+  await expect(purge).toHaveCount(0);
+  await expect(page.getByLabel("条目标题")).toHaveValue("继续编辑的设定");
+  await expect(editor).toContainText("保留这份未保存草稿");
 });
 
 test("API can be saved and reset in settings without reading the key back", async ({
@@ -482,7 +794,8 @@ test("visual properties, relationships and moving chapters preserve stable manus
   await newEntity(page, "volume", "第二卷");
   await newEntity(page, "chapter", "第一章", "第一卷");
   const projectId = await page.getByLabel("当前项目").inputValue();
-  await page.getByRole("button", { name: "属性与关联", exact: true }).click();
+  const advanced = page.getByText("高级设置与关联", { exact: true });
+  await advanced.click();
   await page.getByLabel("目标", { exact: true }).fill("抵达城门");
   await page.getByLabel("冲突", { exact: true }).fill("城门已封");
   await page.getByRole("button", { name: "保存", exact: true }).click();
@@ -506,8 +819,34 @@ test("visual properties, relationships and moving chapters preserve stable manus
   expect(chapter.parent_id).toBe(volume.id);
   expect(manuscript.chapter_id).toBe(chapter.id);
   expect(chapter.attributes.goal).toBe("抵达城门");
+  const { token } = await (await page.request.get("/api/session")).json();
+  const arc = await page.request.post(`/api/projects/${projectId}/entities`, {
+    headers: { "X-Workbench-Token": token },
+    data: {
+      kind: "arc",
+      title: "破城之夜",
+      parent_id: volume.id,
+      status: "Canon",
+    },
+  });
+  expect(arc.ok()).toBeTruthy();
   await newEntity(page, "character", "林舟");
-  await page.getByRole("button", { name: "属性与关联", exact: true }).click();
+  const storyStates = page.getByRole("region", {
+    name: "按故事弧记录的剧情状态",
+  });
+  await expect(storyStates).toContainText("这张卡还没有剧情状态记录。");
+  await expect(
+    page.getByRole("button", { name: "属性与关联", exact: true }),
+  ).toHaveCount(0);
+  await storyStates.getByText("添加状态记录", { exact: true }).click();
+  await storyStates
+    .getByRole("combobox", { name: "所属故事弧" })
+    .selectOption({ label: "破城之夜" });
+  await storyStates
+    .getByRole("textbox", { name: "弧末状态变化" })
+    .fill("留在城内追查友人的去向。");
+  await storyStates.getByRole("button", { name: "添加到卡片" }).click();
+  await advanced.click();
   await page.getByLabel("动机与目标", { exact: true }).fill("寻找友人");
   await page.getByLabel("关联目标").selectOption({ label: "第一章" });
   await page.getByLabel("关系类型", { exact: true }).fill("出场");
@@ -515,7 +854,10 @@ test("visual properties, relationships and moving chapters preserve stable manus
   await page.getByRole("button", { name: "保存", exact: true }).click();
   await expect(page.locator(".save-status")).toContainText("已保存");
   await page.reload();
-  await page.getByRole("button", { name: "属性与关联", exact: true }).click();
+  await expect(
+    storyStates.getByRole("textbox", { name: "状态变化", exact: true }),
+  ).toHaveValue("留在城内追查友人的去向。");
+  await advanced.click();
   await expect(page.getByLabel("动机与目标", { exact: true })).toHaveValue(
     "寻找友人",
   );

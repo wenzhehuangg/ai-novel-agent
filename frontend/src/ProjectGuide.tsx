@@ -30,7 +30,7 @@ export const GUIDE_STEPS: {
   },
   {
     title: "大纲",
-    description: "把主线分成全书总纲、各卷与故事弧，明确关键转折与结局方向。",
+    description: "规划一卷的主线、转折和全部故事弧，写完这一卷再决定下一卷。",
     group: "outline",
     entries: [
       { kind: "book", label: "总纲" },
@@ -76,6 +76,7 @@ export function ProjectGuide({
   dirty,
   busy,
   automated,
+  previewOutline,
   onStep,
   onNext,
   onCreate,
@@ -89,6 +90,7 @@ export function ProjectGuide({
   dirty: boolean;
   busy: boolean;
   automated: boolean;
+  previewOutline: boolean;
   onStep: (step: number) => void;
   onNext: () => void;
   onCreate: (kind: Kind, label: string) => void;
@@ -116,7 +118,11 @@ export function ProjectGuide({
       <div className="guide-heading">
         <div>
           <h2>{stage.title}</h2>
-          <p>{stage.description}</p>
+          <p>
+            {previewOutline
+              ? "提前规划下一卷的主线、转折和故事弧，留作日后采用的参考。"
+              : stage.description}
+          </p>
         </div>
         <button className="text-btn" onClick={onClose}>
           收起引导

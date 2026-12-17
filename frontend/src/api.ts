@@ -1,4 +1,5 @@
 import type { components } from "./generated/api";
+import type { ModuleDefinitions } from "./WritingFields";
 import {
   configureDebugReporting,
   reportBrowserError,
@@ -68,6 +69,7 @@ export type Session = {
   tasks: Record<string, string>;
   provider: ProviderStatus;
   debug: DebugSettings;
+  writing_modules: ModuleDefinitions;
 };
 let token = "";
 export async function api<T>(

@@ -282,6 +282,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{project_id}/entities/{entity_id}/purge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Purge */
+        post: operations["purge_api_projects__project_id__entities__entity_id__purge_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{project_id}/entities/{entity_id}/move": {
         parameters: {
             query?: never;
@@ -538,6 +555,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{project_id}/workflow/cards": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Retry Workflow Cards */
+        post: operations["retry_workflow_cards_api_projects__project_id__workflow_cards_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{project_id}/runs": {
         parameters: {
             query?: never;
@@ -705,6 +739,83 @@ export interface components {
             /** Frames */
             frames?: string[];
         };
+        /** CardAudit */
+        CardAudit: {
+            /** Needs */
+            needs?: components["schemas"]["CardNeed"][];
+            /** State Changes */
+            state_changes?: components["schemas"]["StateChange"][];
+            /** Error */
+            error?: string | null;
+            /**
+             * Scanned
+             * @default true
+             */
+            scanned: boolean;
+        };
+        /** CardNeed */
+        CardNeed: {
+            /** Name */
+            name: string;
+            /**
+             * Card Type
+             * @enum {string}
+             */
+            card_type: "character" | "faction" | "setting";
+            /** Reason */
+            reason: string;
+            /**
+             * Required
+             * @default true
+             */
+            required: boolean;
+            /** Source Key */
+            source_key?: string | null;
+        };
+        /** CardRetry */
+        CardRetry: {
+            /** Run Id */
+            run_id: string;
+            /** Entries */
+            entries: components["schemas"]["GuideEntry"][];
+            /**
+             * Feedback
+             * @default
+             */
+            feedback: string;
+            /**
+             * Recheck
+             * @default false
+             */
+            recheck: boolean;
+            /** Deferred Cards */
+            deferred_cards?: string[];
+        };
+        /** ChapterOptions */
+        ChapterOptions: {
+            /** Target Words */
+            target_words?: number | null;
+            /**
+             * Viewpoint
+             * @default
+             */
+            viewpoint: string;
+            /**
+             * Style
+             * @default
+             */
+            style: string;
+            /**
+             * Scenes
+             * @default
+             */
+            scenes: string;
+            /**
+             * Required Events
+             * @default
+             */
+            required_events: string;
+        };
         /** DebugSwitch */
         DebugSwitch: {
             /** Enabled */
@@ -837,12 +948,23 @@ export interface components {
             kind: "idea" | "world" | "character" | "style" | "book" | "volume" | "arc" | "chapter" | "scene" | "manuscript" | "state";
             /** Title */
             title: string;
-            /** Body */
+            /**
+             * Body
+             * @default
+             */
             body: string;
+            /** Modules */
+            modules?: {
+                [key: string]: string | number;
+            };
             /** Parent Ref */
             parent_ref?: string | null;
             /** Chapter Count */
             chapter_count?: number | null;
+            /** Card Name */
+            card_name?: string | null;
+            /** Card Type */
+            card_type?: ("character" | "faction" | "setting") | null;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -919,6 +1041,15 @@ export interface components {
             offset: number;
             /** Title */
             title: string;
+        };
+        /** StateChange */
+        StateChange: {
+            /** Arc Id */
+            arc_id: string;
+            /** Card Id */
+            card_id: string;
+            /** Change */
+            change: string;
         };
         /** TaskInput */
         TaskInput: {
@@ -1030,7 +1161,7 @@ export interface components {
              * Action
              * @enum {string}
              */
-            action: "pause" | "resume" | "retry" | "stop" | "skip" | "recover";
+            action: "generate" | "pause" | "resume" | "retry" | "stop" | "skip" | "recover" | "use_arc" | "reference_arc" | "extend_arc" | "new_arc" | "new_volume" | "ending_arc" | "finish_story" | "return_to_arc" | "plan_fine" | "preview_volume" | "return_to_prose" | "reopen_arc";
             /**
              * Feedback
              * @default
@@ -1038,11 +1169,22 @@ export interface components {
             feedback: string;
             /** Run Id */
             run_id?: string | null;
+            /** Arc Id */
+            arc_id?: string | null;
+            /** Fine Count */
+            fine_count?: number | null;
+            chapter_options?: components["schemas"]["ChapterOptions"] | null;
+            /**
+             * Prepare Next
+             * @default false
+             */
+            prepare_next: boolean;
         };
         /** WorkflowReview */
         WorkflowReview: {
             /** Entries */
             entries: components["schemas"]["GuideEntry"][];
+            card_audit?: components["schemas"]["CardAudit"] | null;
             /** Run Id */
             run_id: string;
             /**
@@ -1050,7 +1192,32 @@ export interface components {
              * @default manuscript
              * @enum {string}
              */
-            next_step: "manuscript" | "fine_outline";
+            next_step: "manuscript" | "fine_outline" | "plan_ahead" | "adopt_arc";
+            /** Arc Id */
+            arc_id?: string | null;
+            /** Fine Count */
+            fine_count?: number | null;
+            chapter_options?: components["schemas"]["ChapterOptions"] | null;
+            /**
+             * Prepare Next
+             * @default false
+             */
+            prepare_next: boolean;
+            /** Deferred Cards */
+            deferred_cards?: string[];
+            /** Card Matches */
+            card_matches?: {
+                [key: string]: string;
+            };
+            /**
+             * Acknowledge Card Error
+             * @default false
+             */
+            acknowledge_card_error: boolean;
+            /** State Edits */
+            state_edits?: {
+                [key: string]: string;
+            };
         };
         /** WorkflowStart */
         WorkflowStart: {
@@ -1070,6 +1237,29 @@ export interface components {
              * @default 0
              */
             stage: number;
+            /**
+             * Genre
+             * @default
+             */
+            genre: string;
+            /**
+             * Hook
+             * @default
+             */
+            hook: string;
+            /**
+             * Feedback
+             * @default
+             */
+            feedback: string;
+            /** Fine Count */
+            fine_count?: number | null;
+            chapter_options?: components["schemas"]["ChapterOptions"] | null;
+            /**
+             * Confirm Before Generation
+             * @default false
+             */
+            confirm_before_generation: boolean;
         };
     };
     responses: never;
@@ -1731,6 +1921,42 @@ export interface operations {
             };
         };
     };
+    purge_api_projects__project_id__entities__entity_id__purge_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                entity_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RevisionInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     move_api_projects__project_id__entities__entity_id__move_post: {
         parameters: {
             query?: never;
@@ -2251,6 +2477,41 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["WorkflowReview"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    retry_workflow_cards_api_projects__project_id__workflow_cards_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CardRetry"];
             };
         };
         responses: {

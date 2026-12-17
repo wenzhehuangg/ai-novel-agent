@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Novel Workbench",
-    "version": "0.2.0"
+    "version": "0.2.1"
   },
   "paths": {
     "/api/session": {
@@ -730,6 +730,62 @@
       "post": {
         "summary": "Delete",
         "operationId": "delete_api_projects__project_id__entities__entity_id__delete_post",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "entity_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Entity Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RevisionInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/projects/{project_id}/entities/{entity_id}/purge": {
+      "post": {
+        "summary": "Purge",
+        "operationId": "purge_api_projects__project_id__entities__entity_id__purge_post",
         "parameters": [
           {
             "name": "project_id",
@@ -1560,6 +1616,53 @@
         }
       }
     },
+    "/api/projects/{project_id}/workflow/cards": {
+      "post": {
+        "summary": "Retry Workflow Cards",
+        "operationId": "retry_workflow_cards_api_projects__project_id__workflow_cards_post",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CardRetry"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/projects/{project_id}/runs": {
       "post": {
         "summary": "Start Run",
@@ -2013,6 +2116,181 @@
         ],
         "title": "BrowserError"
       },
+      "CardAudit": {
+        "properties": {
+          "needs": {
+            "items": {
+              "$ref": "#/components/schemas/CardNeed"
+            },
+            "type": "array",
+            "maxItems": 80,
+            "title": "Needs"
+          },
+          "state_changes": {
+            "items": {
+              "$ref": "#/components/schemas/StateChange"
+            },
+            "type": "array",
+            "maxItems": 48,
+            "title": "State Changes"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "scanned": {
+            "type": "boolean",
+            "title": "Scanned",
+            "default": true
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "CardAudit"
+      },
+      "CardNeed": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Name"
+          },
+          "card_type": {
+            "type": "string",
+            "enum": [
+              "character",
+              "faction",
+              "setting"
+            ],
+            "title": "Card Type"
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 440,
+            "minLength": 1,
+            "title": "Reason"
+          },
+          "required": {
+            "type": "boolean",
+            "title": "Required",
+            "default": true
+          },
+          "source_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Key"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "card_type",
+          "reason"
+        ],
+        "title": "CardNeed"
+      },
+      "CardRetry": {
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "title": "Run Id"
+          },
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/GuideEntry"
+            },
+            "type": "array",
+            "maxItems": 4000,
+            "title": "Entries"
+          },
+          "feedback": {
+            "type": "string",
+            "maxLength": 8000,
+            "title": "Feedback",
+            "default": ""
+          },
+          "recheck": {
+            "type": "boolean",
+            "title": "Recheck",
+            "default": false
+          },
+          "deferred_cards": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 80,
+            "title": "Deferred Cards"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "run_id",
+          "entries"
+        ],
+        "title": "CardRetry"
+      },
+      "ChapterOptions": {
+        "properties": {
+          "target_words": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 20000.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Words"
+          },
+          "viewpoint": {
+            "type": "string",
+            "maxLength": 2000,
+            "title": "Viewpoint",
+            "default": ""
+          },
+          "style": {
+            "type": "string",
+            "maxLength": 2000,
+            "title": "Style",
+            "default": ""
+          },
+          "scenes": {
+            "type": "string",
+            "maxLength": 2000,
+            "title": "Scenes",
+            "default": ""
+          },
+          "required_events": {
+            "type": "string",
+            "maxLength": 2000,
+            "title": "Required Events",
+            "default": ""
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ChapterOptions"
+      },
       "DebugSwitch": {
         "properties": {
           "enabled": {
@@ -2327,8 +2605,24 @@
           "body": {
             "type": "string",
             "maxLength": 2000000,
-            "minLength": 1,
-            "title": "Body"
+            "title": "Body",
+            "default": ""
+          },
+          "modules": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 12000
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "object",
+            "maxProperties": 12,
+            "title": "Modules"
           },
           "parent_ref": {
             "anyOf": [
@@ -2354,6 +2648,34 @@
               }
             ],
             "title": "Chapter Count"
+          },
+          "card_name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 120
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Card Name"
+          },
+          "card_type": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "character",
+                  "faction",
+                  "setting"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Card Type"
           }
         },
         "additionalProperties": false,
@@ -2361,8 +2683,7 @@
         "required": [
           "key",
           "kind",
-          "title",
-          "body"
+          "title"
         ],
         "title": "GuideEntry"
       },
@@ -2620,6 +2941,36 @@
         ],
         "title": "SplitInput"
       },
+      "StateChange": {
+        "properties": {
+          "arc_id": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Arc Id"
+          },
+          "card_id": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Card Id"
+          },
+          "change": {
+            "type": "string",
+            "maxLength": 440,
+            "pattern": "\\S",
+            "title": "Change"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "arc_id",
+          "card_id",
+          "change"
+        ],
+        "title": "StateChange"
+      },
       "TaskInput": {
         "properties": {
           "task": {
@@ -2858,12 +3209,25 @@
           "action": {
             "type": "string",
             "enum": [
+              "generate",
               "pause",
               "resume",
               "retry",
               "stop",
               "skip",
-              "recover"
+              "recover",
+              "use_arc",
+              "reference_arc",
+              "extend_arc",
+              "new_arc",
+              "new_volume",
+              "ending_arc",
+              "finish_story",
+              "return_to_arc",
+              "plan_fine",
+              "preview_volume",
+              "return_to_prose",
+              "reopen_arc"
             ],
             "title": "Action"
           },
@@ -2883,6 +3247,45 @@
               }
             ],
             "title": "Run Id"
+          },
+          "arc_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Arc Id"
+          },
+          "fine_count": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 10.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fine Count"
+          },
+          "chapter_options": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChapterOptions"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "prepare_next": {
+            "type": "boolean",
+            "title": "Prepare Next",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -2900,8 +3303,17 @@
             },
             "type": "array",
             "maxItems": 4000,
-            "minItems": 1,
             "title": "Entries"
+          },
+          "card_audit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CardAudit"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "run_id": {
             "type": "string",
@@ -2911,10 +3323,81 @@
             "type": "string",
             "enum": [
               "manuscript",
-              "fine_outline"
+              "fine_outline",
+              "plan_ahead",
+              "adopt_arc"
             ],
             "title": "Next Step",
             "default": "manuscript"
+          },
+          "arc_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Arc Id"
+          },
+          "fine_count": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 10.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fine Count"
+          },
+          "chapter_options": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChapterOptions"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "prepare_next": {
+            "type": "boolean",
+            "title": "Prepare Next",
+            "default": false
+          },
+          "deferred_cards": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 80,
+            "title": "Deferred Cards"
+          },
+          "card_matches": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "maxProperties": 80,
+            "title": "Card Matches"
+          },
+          "acknowledge_card_error": {
+            "type": "boolean",
+            "title": "Acknowledge Card Error",
+            "default": false
+          },
+          "state_edits": {
+            "additionalProperties": {
+              "type": "string",
+              "maxLength": 440
+            },
+            "type": "object",
+            "maxProperties": 48,
+            "title": "State Edits"
           }
         },
         "additionalProperties": false,
@@ -2948,6 +3431,52 @@
             "minimum": 0.0,
             "title": "Stage",
             "default": 0
+          },
+          "genre": {
+            "type": "string",
+            "maxLength": 1000,
+            "title": "Genre",
+            "default": ""
+          },
+          "hook": {
+            "type": "string",
+            "maxLength": 2000,
+            "title": "Hook",
+            "default": ""
+          },
+          "feedback": {
+            "type": "string",
+            "maxLength": 8000,
+            "title": "Feedback",
+            "default": ""
+          },
+          "fine_count": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 10.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fine Count"
+          },
+          "chapter_options": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChapterOptions"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "confirm_before_generation": {
+            "type": "boolean",
+            "title": "Confirm Before Generation",
+            "default": false
           }
         },
         "additionalProperties": false,
