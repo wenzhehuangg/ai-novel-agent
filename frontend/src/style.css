@@ -198,6 +198,72 @@
 .draft-dialog h2, .draft-dialog p { margin: 0; overflow-wrap: anywhere; }
 .draft-dialog button { flex-shrink: 0; }
 .draft-dialog-body { overflow: auto; min-height: 0; padding: 16px 18px; }
+.revision-panel { display: grid; gap: 12px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; }
+.revision-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.revision-panel textarea { width: 100%; }
+.revision-turns { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; max-height: 320px; overflow: auto; }
+.revision-turns li { padding: 10px 12px; background: #f4f6ed; border-radius: 8px; }
+.revision-turns li[data-role="user"] { background: #e9efe2; margin-left: 18px; }
+.revision-turns p, .revision-result dd { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.revision-result { border-top: 1px solid var(--line); padding-top: 9px; }
+.revision-result dl { display: grid; gap: 10px; margin: 8px 0; }
+.revision-result dt { font-weight: 600; }
+.top-actions .project-agent-button { white-space: nowrap; min-height: 34px; padding: 4px 10px; }
+.consistency-count { margin-left: 6px; color: var(--green); font-variant-numeric: tabular-nums; }
+.collab-dialog { width: min(820px, calc(100vw - 32px)); }
+.collab-body { display: grid; align-content: start; gap: 14px; }
+.collab-body h3, .collab-body h4, .collab-body dl, .collab-body dd { margin: 0; }
+.collab-body > button { justify-self: start; }
+.collab-focus { display: inline-flex; align-items: center; gap: 7px; padding: 4px 8px; }
+.collab-plan-card, .collab-warning, .collab-findings li {
+  display: grid;
+  gap: 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 12px;
+}
+.collab-plan-card { grid-template-columns: 1fr auto; align-items: center; background: #f4f6ed; }
+.collab-plan-card span { grid-column: 1; }
+.collab-plan-card button { grid-column: 2; grid-row: 1 / 3; }
+.collab-warning { background: #faf2df; }
+.collab-list, .collab-findings { display: grid; gap: 8px; list-style: none; padding: 0; margin: 0; }
+.collab-list li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 12px;
+  border-bottom: 1px solid var(--line);
+  padding: 6px 0 10px;
+}
+.collab-list label { display: flex; align-items: baseline; gap: 8px; }
+.collab-list input[type="checkbox"] { width: auto; }
+.collab-list .muted { grid-column: 1 / -1; padding-left: 24px; }
+.collab-field-diff, .collab-edit[open] { display: grid; gap: 10px; }
+.collab-field-diff dt { font-weight: 600; margin-bottom: 4px; }
+.collab-field-diff dd { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.collab-field-diff dd > div, .collab-added, .collab-removed { border-radius: 6px; padding: 8px 10px; background: #f4f6ed; }
+.collab-field-diff dd > div:first-child, .collab-removed { background: #f8eee8; }
+.collab-edit { border: 1px solid var(--line); border-radius: 6px; padding: 10px; }
+.collab-check-controls { display: flex; gap: 10px; align-items: end; }
+.collab-check-controls label { flex: 1; }
+.collab-findings blockquote { margin: 8px 0; padding: 4px 10px; border-left: 2px solid var(--line); }
+@media (max-width: 700px) {
+  .top-actions .project-agent-button { font-size: 12px; padding: 4px 6px; }
+  .collab-field-diff dd { grid-template-columns: 1fr; }
+  .collab-check-controls { flex-wrap: wrap; }
+}
+.markdown-output { line-height: 1.7; overflow-wrap: anywhere; white-space: normal; }
+.markdown-output > :first-child { margin-top: 0; }
+.markdown-output > :last-child { margin-bottom: 0; }
+.markdown-output p, .markdown-output ul, .markdown-output ol, .markdown-output blockquote { margin: 0.45em 0; }
+.markdown-output ul, .markdown-output ol { padding-inline-start: 1.45em; }
+.markdown-output blockquote { border-inline-start: 3px solid var(--line); padding-inline-start: 10px; }
+.markdown-output h1, .markdown-output h2, .markdown-output h3 { font-size: 1.12em; margin: 0.65em 0 0.25em; }
+.markdown-output h4, .markdown-output h5, .markdown-output h6 { margin: 0.55em 0 0.2em; }
+.markdown-output pre { max-width: 100%; overflow: auto; padding: 8px; background: #eef2e8; white-space: pre; }
+.proposal-markdown { padding: 12px; background: #fcfcf8; border: 1px solid var(--line); border-radius: 8px; }
+.draft-source > summary { cursor: pointer; }
+.draft-source[open] > summary { margin-bottom: 10px; }
 .draft-fields { display: grid; gap: 12px; }
 .card-checklist {
   margin-block: 14px;

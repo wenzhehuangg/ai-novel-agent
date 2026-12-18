@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 
 from backend.main import create_app
 from backend.workflow import mock_entries, read_workflow, save_workflow
+from backend.writing_modules import render_modules
 
 
 @pytest.fixture
@@ -80,6 +81,342 @@ def wait_workflow(client, p, stage):
 
 def confirm_workflow(client, p, run, **options):
     return workflow_request(client, p, '/confirm', run_id=run['id'], entries=run['entries'], **options)
+
+
+def test_collaboration_saves_only_selection_and_checks_related_versions(client, monkeypatch):
+    p = project(client)
+    cast = create(client, p, kind='character', title='看守人', status='Canon',
+                  body='## 动机\n\n保住职位。', attributes={'writing_modules': {'motivation': '保住职位。'}})
+    arc = create(client, p, kind='arc', title='旧港来信', status='Canon', body='看守人离开城门。')
+    reference = create(client, p, title='旧港规则', status='Canon', body='不得私自离岗。')
+    monkeypatch.setenv('OPENAI_BASE_URL', 'https://models.example/v1')
+    monkeypatch.setenv('OPENAI_MODEL', 'fixture-model')
+    monkeypatch.setenv('OPENAI_API_KEY', 'mock-key')
+
+    async def model(project_id, run_id, request, context, config):
+        return json.dumps({'summary': '完善承接', 'notes': [],
+            'changes': [
+                {'entry_id': cast['id'], 'reason': '动机更明确', 'modules': {'motivation': '护住家人。'},
+                 'requires': [arc['id']], 'references': [reference['id']]},
+                {'entry_id': arc['id'], 'reason': '补齐离岗原因',
+                 'text_edits': [{'before': '看守人离开城门。', 'after': '看守人为救家人离开城门。'}]},
+            ]}, ensure_ascii=False)
+
+    monkeypatch.setattr(client.app.state.tasks, 'compatible_output', model)
+    path = f'/api/projects/{p}/collaboration'
+    request = {'action': 'propose', 'focus_id': cast['id'], 'instruction': '他的行为有点突然', 'provider': 'compatible'}
+    reply = client.post(path, json=request)
+    assert reply.status_code == 200, reply.text
+    plan = reply.json()['plan']
+    assert client.get(path).json() == plan
+    assert entities(client, p) == [cast, arc, reference]
+    change = plan['changes'][0]
+    assert change['requires'] == [arc['id']]
+    selected = [{'entry_id': cast['id'], 'content': change['after']}]
+    response = client.post(path + '/apply', json={'plan_id': plan['id'], 'selection': selected})
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result['plan']['applied_ids'] == [cast['id']]
+    assert result['entities'][0]['attributes']['writing_modules']['motivation'] == '护住家人。'
+    assert {row['id']: row for row in entities(client, p)}[arc['id']] == arc
+    assert client.post(f"/api/projects/{p}/operations/{result['plan']['operation_id']}/undo").status_code == 200
+    plan = client.post(path, json=request).json()['plan']
+    edit(client, p, reference, body='离岗需登记。').raise_for_status()
+    before_conflict = entities(client, p)
+    response = client.post(path + '/apply', json={'plan_id': plan['id'],
+        'selection': [{'entry_id': row['entry_id'], 'content': row['after']} for row in plan['changes']]})
+    assert response.status_code == 409 and reference['title'] in response.json()['detail']
+    assert entities(client, p) == before_conflict
+
+
+def test_collaboration_applies_selected_pending_drafts_without_saving_canon(client):
+    p = project(client)
+    workflow_request(client, p, '/start', stage=3, concept='调查失落的信件。')
+    run = wait_workflow(client, p, 3)
+    drafts = [{key: row[key] for key in ('key', 'kind', 'title', 'body', 'modules', 'chapter_count')}
+              for row in run['entries']]
+    path = f'/api/projects/{p}/collaboration'
+    response = client.post(path, json={'action': 'propose', 'run_id': run['id'], 'drafts': drafts,
+        'focus_id': drafts[1]['key'], 'draft_stage': 3, 'instruction': '交代信件来历'})
+    assert response.status_code == 200, response.text
+    plan = response.json()['plan']
+    assert len(plan['changes']) >= 2
+    selected = plan['changes'][0]
+    only_one = client.post(path + '/apply', json={'plan_id': plan['id'], 'run_id': run['id'], 'drafts': drafts,
+        'selection': [{'entry_id': selected['entry_id'], 'content': selected['after']}]})
+    assert only_one.status_code == 200, only_one.text
+    assert only_one.json()['drafts'] == {selected['entry_id']: selected['after']}
+    after = {row['key']: row for row in workflow_request(client, p)['run']['entries']}
+    assert after[selected['entry_id']]['modules'] == selected['after']['modules']
+    for draft in run['entries']:
+        if draft['key'] != selected['entry_id']:
+            assert after[draft['key']] == draft
+    assert entities(client, p) == []
+
+
+def test_collaboration_recovers_model_format_after_discussion(client, monkeypatch):
+    p = project(client)
+    card = create(client, p, kind='character', title='引路人', body='在桥边等候。')
+    monkeypatch.setenv('OPENAI_BASE_URL', 'https://models.example/v1')
+    monkeypatch.setenv('OPENAI_MODEL', 'fixture-model')
+    monkeypatch.setenv('OPENAI_API_KEY', 'mock-key')
+    calls = []
+
+    async def model(project_id, run_id, request, context, config):
+        messages = context['messages']
+        calls.append(messages)
+        assert messages[-1]['role'] == 'user'
+        assert messages[-2]['content'] == '可以留下等候的情节并补足动机。'
+        assert 'properties' in messages[0]['content']
+        if len(calls) == 1:
+            return '{"summary":"动机调整","changes":"写得更清楚"}'
+        assert '未通过格式校验' in messages[-1]['content']
+        return json.dumps({'summary': '动机调整', 'notes': '保留等候场景。', 'changes': [
+            {'entry_id': card['id'], 'reason': '补足动机',
+             'text_edits': [{'before': '在桥边等候。', 'after': '为保护同伴，她在桥边等候。'}]},
+        ]}, ensure_ascii=False)
+
+    monkeypatch.setattr(client.app.state.tasks, 'compatible_output', model)
+    r = client.post(f'/api/projects/{p}/collaboration', json={
+        'action': 'propose', 'provider': 'compatible', 'focus_id': card['id'], 'discussion': [
+            {'role': 'user', 'content': '她为什么在那里等候？'},
+            {'role': 'assistant', 'content': '可以留下等候的情节并补足动机。'},
+        ],
+    })
+    assert r.status_code == 200, r.text
+    assert len(calls) == 2
+    assert r.json()['plan']['notes'] == ['保留等候场景。']
+    assert entities(client, p) == [card]
+
+
+def test_collaboration_discussion_accepts_plain_markdown(client, monkeypatch):
+    p = project(client)
+    card = create(client, p, kind='character', title='引路人', body='在桥边等候。')
+    monkeypatch.setenv('OPENAI_BASE_URL', 'https://models.example/v1')
+    monkeypatch.setenv('OPENAI_MODEL', 'fixture-model')
+    monkeypatch.setenv('OPENAI_API_KEY', 'mock-key')
+    reply = '## 动机\n\n可以保留**等候同伴**这个方向。'
+
+    async def model(*args):
+        return reply
+
+    monkeypatch.setattr(client.app.state.tasks, 'compatible_output', model)
+    r = client.post(f'/api/projects/{p}/collaboration', json={
+        'action': 'discuss', 'provider': 'compatible', 'focus_id': card['id'], 'instruction': '讨论动机。',
+    })
+    assert r.status_code == 200, r.text
+    assert r.json()['discussion'] == {'reply': reply, 'evidence': []}
+    assert r.json()['plan'] is None and entities(client, p) == [card]
+
+
+def test_collaboration_can_read_a_distant_entry_selected_from_catalog(client, monkeypatch):
+    p = project(client)
+    focus = create(client, p, kind='character', title='守夜人', body='前卷从未离岗。')
+    for index in range(22):
+        create(client, p, kind='character', title=f'同卷人物 {index}', body='短资料。')
+    distant = create(client, p, kind='manuscript', title='终卷 撤离', body='灯塔空无一人。')
+    monkeypatch.setenv('OPENAI_BASE_URL', 'https://models.example/v1')
+    monkeypatch.setenv('OPENAI_MODEL', 'fixture-model')
+    monkeypatch.setenv('OPENAI_API_KEY', 'mock-key')
+    stages = []
+
+    async def model(project_id, run_id, request, context, config):
+        material = json.loads(context['messages'][1]['content'])
+        if 'local_matches' in material:
+            assert distant['id'] not in material['local_matches']
+            assert distant['id'] in {row['id'] for row in material['catalog']}
+            stages.append('scope')
+            return json.dumps({'entry_ids': [distant['id']]})
+        assert distant['id'] in {row['id'] for row in material['documents']}
+        stages.append('discussion')
+        return json.dumps({'reply': '可以对照终卷的撤离场景。', 'evidence': [
+            {'entry_id': distant['id'], 'quote': '灯塔空无一人。'},
+        ]})
+
+    monkeypatch.setattr(client.app.state.tasks, 'compatible_output', model)
+    r = client.post(f'/api/projects/{p}/collaboration', json={
+        'action': 'discuss', 'provider': 'compatible', 'focus_id': focus['id'], 'instruction': '这个人物前后的行为不太连贯。',
+    })
+    assert r.status_code == 200, r.text
+    assert stages == ['scope', 'discussion']
+    assert r.json()['discussion']['evidence'][0]['entry_id'] == distant['id']
+
+
+def test_incremental_consistency_checks_timed_story_evidence(client, monkeypatch):
+    p = project(client)
+    arc = create(client, p, kind='arc', title='旧港', status='Canon')
+    first = create(client, p, kind='chapter', title='第一章', parent_id=arc['id'], status='Canon',
+                   body='林昭已经知道信是许舟写的。')
+    second = create(client, p, kind='chapter', title='第二章', parent_id=arc['id'], status='Canon',
+                    body='许舟第一次告诉林昭，信是他写的。')
+    card = create(client, p, kind='character', title='林昭', status='Canon',
+                  attributes={'story_states': [{'arc_id': arc['id'], 'arc_title': arc['title'],
+                                               'change': '林昭加入新船队。', 'status': 'active'}]})
+    monkeypatch.setenv('OPENAI_BASE_URL', 'https://models.example/v1')
+    monkeypatch.setenv('OPENAI_MODEL', 'fixture-model')
+    monkeypatch.setenv('OPENAI_API_KEY', 'mock-key')
+    requests = []
+
+    async def model(project_id, run_id, request, context, config):
+        material = json.loads(context['messages'][1]['content'])
+        requests.append(material)
+        docs = {row['id']: row['chapter'] for row in material['documents']}
+        assert docs[first['id']] == 1 and docs[second['id']] == 2
+        return json.dumps({'findings': [
+            {'anchor_id': first['id'], 'kind': 'character_knowledge', 'summary': '林昭提前获知写信人。',
+             'evidence': [{'entry_id': first['id'], 'quote': '林昭已经知道信是许舟写的。'},
+                          {'entry_id': second['id'], 'quote': '许舟第一次告诉林昭'}]},
+            {'anchor_id': first['id'], 'kind': 'reader_gap', 'summary': '缺少出处的提示。',
+             'evidence': [{'entry_id': first['id'], 'quote': '正文里没有这句话'}]},
+        ]}, ensure_ascii=False)
+
+    monkeypatch.setattr(client.app.state.tasks, 'compatible_output', model)
+    prefix = f'/api/projects/{p}/consistency'
+    client.post(prefix + '/check', json={'entry_id': arc['id']}).raise_for_status()
+    client.portal.call(client.app.state.consistency.check, p)
+    result = client.get(prefix).json()
+    assert requests and result['pending'] == 0
+    assert [row['kind'] for row in result['findings']] == ['character_knowledge']
+    finding = result['findings'][0]
+    ignored = client.put(prefix + '/findings/' + finding['id'], json={'status': 'ignored'})
+    assert ignored.json()['findings'][0]['status'] == 'ignored'
+    client.put(prefix + '/settings', json={'auto_ai': False}).raise_for_status()
+    edit(client, p, arc, status='Draft').raise_for_status()
+    with client.app.state.store.connect(p, True) as c:
+        c.execute("UPDATE consistency_queue SET queued_at='2000-01-01'")
+    client.portal.call(client.app.state.consistency.check, p)
+    result = client.get(prefix).json()
+    assert any(row['anchor_id'] == card['id'] and row['kind'] == 'state' for row in result['findings'])
+
+
+def test_revision_assistance_uses_discussion_and_preserves_unedited_modules(client, monkeypatch):
+    p = project(client)
+    card = create(client, p, kind='character', title='看守人', status='Canon', body='现有卡片。')
+    tasks = client.app.state.tasks
+    monkeypatch.setenv('OPENAI_BASE_URL', 'https://api.deepseek.com')
+    monkeypatch.setenv('OPENAI_MODEL', 'deepseek-flash')
+    monkeypatch.setenv('OPENAI_API_KEY', 'mock-key')
+    calls = []
+
+    async def stream(project_id, run_id, config, payload):
+        calls.append(payload)
+        if '此轮只讨论' in payload['messages'][0]['content']:
+            return '这里可以让行动动机更明确。', {}, 'stop'
+        return json.dumps({'title': '看守人角色提案：城门之夜', 'modules': {'motivation': '为了保护同伴。'}}), {}, 'stop'
+
+    monkeypatch.setattr(tasks, 'stream_model', stream)
+    url = f'/api/projects/{p}/revision-assistance'
+    request = {'target': {'kind': 'saved', 'entity_id': card['id'], 'revision': card['revision']},
+               'content': {'title': card['title'], 'body': '补充说明。', 'modules': {'identity': '夜班看守人', 'motivation': '等待机会。'}},
+               'provider': 'compatible'}
+    first = client.post(url, json={**request, 'action': 'discuss', 'instruction': '为什么这么安排？'})
+    assert first.status_code == 200, first.text
+    assert first.json()['candidate'] is None
+    assert first.json()['reply'] == '这里可以让行动动机更明确。'
+    assert 'response_format' not in calls[0]
+    turns = [{'role': 'user', 'content': '为什么这么安排？'}, {'role': 'assistant', 'content': first.json()['reply']}]
+    proposed = client.post(url, json={**request, 'action': 'rewrite', 'instruction': '只改动机', 'discussion': turns})
+    assert proposed.status_code == 200, proposed.text
+    assert calls[-1]['messages'][-3:-1] == turns
+    assert calls[-1]['response_format'] == {'type': 'json_object'}
+    assert proposed.json()['candidate'] == {'title': '看守人', 'body': '补充说明。',
+                                            'modules': {'identity': '夜班看守人', 'motivation': '为了保护同伴。'}, 'chapter_count': None}
+    assert entities(client, p) == [card]
+    assert client.get(f'/api/projects/{p}/runs').json() == []
+
+
+@pytest.mark.parametrize('title_source', ['default', 'legacy_model', 'author'])
+def test_structured_candidate_updates_modules_and_preserves_supplement(client, monkeypatch, title_source):
+    p = project(client)
+    modules = {'identity': '夜班守卫', 'motivation': '留意来信', 'goal': '守住城门'}
+    supplement = '仅作者掌握的额外备注。'
+    card = create(client, p, kind='character', title='看守人', status='Canon',
+                  body=render_modules('character', modules) + '\n\n' + supplement,
+                  attributes={'writing_modules': modules, 'story_states': [{'change': '既有状态'}]})
+    monkeypatch.setenv('OPENAI_BASE_URL', 'https://api.deepseek.com')
+    monkeypatch.setenv('OPENAI_MODEL', 'deepseek-flash')
+    monkeypatch.setenv('OPENAI_API_KEY', 'mock-key')
+    tasks = client.app.state.tasks
+    model_title = '看守人角色提案：城门之夜'
+
+    async def structured(project_id, run_id, request, context, config):
+        assert context['proposal_fields']['motivation'] == '动机'
+        assert 'modules' in context['messages'][0]['content']
+        return json.dumps({'title': model_title, 'modules': {'motivation': '**保护同伴**。'}})
+
+    monkeypatch.setattr(tasks, 'compatible_output', structured)
+    run = wait(client, p, task(client, p, card, 'character', provider='compatible'))
+    assert run['status'] == 'awaiting_review'
+    proposal = run['proposals'][0]
+    if title_source == 'legacy_model':
+        payload = proposal['payload']
+        payload['candidate']['title'] = model_title
+        with client.app.state.store.connect(p, True) as c:
+            c.execute('UPDATE proposals SET payload_json=? WHERE id=?', (json.dumps(payload), proposal['id']))
+        run = client.get(f'/api/projects/{p}/runs/{run["id"]}').json()
+    proposed = run['proposals'][0]['payload']['candidate']
+    assert proposed['title'] == card['title']
+    assert proposed['body'] == supplement and proposed['modules'] == {**modules, 'motivation': '**保护同伴**。'}
+    assert entities(client, p) == [card]
+    submitted_title = {'legacy_model': model_title, 'author': '夜巡守卫'}.get(title_source)
+    result = accept(client, p, run, title=submitted_title, modules={'goal': '查明来信'})
+    assert result.status_code == 200, result.text
+    saved = result.json()['entities'][0]
+    assert saved['title'] == ('夜巡守卫' if title_source == 'author' else card['title'])
+    expected = {**modules, 'motivation': '**保护同伴**。', 'goal': '查明来信'}
+    assert saved['attributes']['writing_modules'] == expected
+    assert saved['body'] == render_modules('character', expected) + '\n\n' + supplement
+    assert saved['attributes']['story_states'] == card['attributes']['story_states']
+
+
+@pytest.mark.parametrize(('patch', 'error'), [
+    ({'body': '他来自北港，负责巡守城门。'}, '没有按条目模块'),
+    ({'body': '他来自北港，负责巡守城门。', 'modules': {}}, '没有修改任何条目模块'),
+    ({'body': '他来自北港，负责巡守城门。', 'modules': {'identity': '北港城防巡官'}}, '写进了补充区'),
+    ({'body': '作者备注暂不公开。', 'modules': {'identity': '北港城防巡官'}}, None),
+])
+def test_structured_candidate_routes_new_material_into_modules(client, monkeypatch, patch, error):
+    p = project(client)
+    modules = {'identity': '看守人'}
+    card = create(client, p, kind='character', status='Canon',
+                  body=render_modules('character', modules) + '\n\n来自北港。\n\n作者备注暂不公开。',
+                  attributes={'writing_modules': modules})
+    monkeypatch.setenv('OPENAI_BASE_URL', 'https://api.deepseek.com')
+    monkeypatch.setenv('OPENAI_MODEL', 'deepseek-flash')
+    monkeypatch.setenv('OPENAI_API_KEY', 'mock-key')
+
+    async def structured(project_id, run_id, request, context, config):
+        return json.dumps({'title': card['title'], **patch}, ensure_ascii=False)
+
+    monkeypatch.setattr(client.app.state.tasks, 'compatible_output', structured)
+    run = wait(client, p, task(client, p, card, 'character', provider='compatible'))
+    assert entities(client, p) == [card]
+    if error:
+        assert run['status'] == 'failed' and error in run['error']
+        assert run['proposals'] == []
+        assert json.loads(run['output']) == {'title': card['title'], **patch}
+    else:
+        assert run['status'] == 'awaiting_review'
+        saved = accept(client, p, run).json()['entities'][0]
+        assert saved['attributes']['writing_modules']['identity'] == '北港城防巡官'
+        assert saved['body'] == '## 身份\n\n北港城防巡官\n\n作者备注暂不公开。'
+
+
+def test_single_draft_rewrite_leaves_the_pending_batch_and_canon_untouched(client):
+    p = project(client)
+    workflow_request(client, p, '/start', stage=3, concept='调查失落的信件。')
+    run = wait_workflow(client, p, 3)
+    entry = next(row for row in run['entries'] if row['kind'] == 'arc')
+    request = {'target': {'kind': 'draft', 'run_id': run['id'], 'entry_key': entry['key']},
+               'content': {key: entry[key] for key in ('title', 'body', 'modules')},
+               'action': 'rewrite', 'instruction': '让信件来历更清晰。'}
+    url = f'/api/projects/{p}/revision-assistance'
+    result = client.post(url, json=request)
+    assert result.status_code == 200, result.text
+    assert result.json()['candidate']['modules']['conflict'].endswith(request['instruction'])
+    assert workflow_request(client, p)['run']['entries'] == run['entries'] and entities(client, p) == []
+    request['target']['entry_key'] = 'unknown'
+    assert client.post(url, json=request).status_code == 409
 
 
 def test_card_audit_reuses_canon_and_retries_only_missing_cards(client, monkeypatch):
@@ -800,7 +1137,29 @@ def test_budget_hard_constraints_and_short_search(client):
     assert len(client.get(f'/api/projects/{p}/search?q=青云&canon_only=true').json()) == 1
     r = client.post(f'/api/projects/{p}/context', json={'task': 'world', 'target_id': e['id'], 'expected_revision': 1, 'max_context_tokens': 256})
     assert r.status_code == 400
-    assert '没有静默截断' in r.json()['detail']
+    assert '输出预留' in r.json()['detail'] and '当前为 256' in r.json()['detail']
+
+
+def test_context_counts_structured_fields_once_and_keeps_unrendered_modules(client):
+    p = project(client)
+    target = create(client, p, kind='character', title='看守人', body='守桥人。', status='Canon')
+    rules = []
+    for index in range(14):
+        modules = {'rules': f'规则 {index} 起始。' + '知行合一。' * 75}
+        rules.append(create(client, p, title=f'规则卡 {index}', body=render_modules('world', modules),
+                            status='Canon', attributes={'core': True, 'writing_modules': modules}))
+    diverged = create(client, p, title='旧设定', body='作者手写的正文。', status='Canon',
+                      attributes={'core': True, 'writing_modules': {'power': '仅保存在模块中的说明'}})
+    response = client.post(f'/api/projects/{p}/context', json={
+        'task': 'character', 'target_id': target['id'], 'expected_revision': 1, 'max_context_tokens': 12000,
+        'max_output_tokens': 4096})
+    assert response.status_code == 200, response.text
+    context = response.json()
+    assert {ref['id'] for ref in context['refs'] if ref['required']} == {target['id'], diverged['id'], *(row['id'] for row in rules)}
+    message = context['messages'][1]['content']
+    assert message.count('规则 0 起始。') == 1
+    assert '仅保存在模块中的说明' in message and '作者手写的正文' in message
+    assert context['estimated_input_tokens'] + context['reserved_output_tokens'] <= 12000
 
 
 def test_backup_roundtrip_and_tamper_rejection(client):
@@ -941,7 +1300,7 @@ def test_deepseek_consecutive_json_objects_yield_one_proposal(client, monkeypatc
     assert '每次只交付一份完整提案' in captured[0]['messages'][0]['content']
     assert run['status'] == 'awaiting_review' and run['output'] == output
     assert len(run['proposals']) == 1
-    assert run['proposals'][0]['payload']['candidate'] == {'title': '第 1 份', 'body': '正文 1'}
+    assert run['proposals'][0]['payload']['candidate'] == {'title': e['title'], 'body': '正文 1'}
     assert entities(client, p)[0]['body'] == '原有创意'
 
 
@@ -951,6 +1310,7 @@ def test_recover_old_multi_object_run_is_idempotent_and_checks_original_revision
     runs = [wait(client, p, task(client, p, e, 'world', mock_mode='invalid')) for _ in range(3)]
     first = {'title': '第一份提案', 'body': '第一份正文'}
     output = json.dumps(first, ensure_ascii=False) + '\n' + json.dumps({'title': '第二份提案', 'body': '第二份正文'}, ensure_ascii=False)
+    expected = {**first, 'title': e['title']}
     with client.app.state.store.connect(p, True) as c:
         for index, run in enumerate(runs):
             c.execute('UPDATE runs SET output=?,usage_json=? WHERE id=?',
@@ -963,7 +1323,7 @@ def test_recover_old_multi_object_run_is_idempotent_and_checks_original_revision
     assert first_response['status'] == 'awaiting_review'
     assert len(first_response['proposals']) == 1
     assert first_response['proposals'] == second_response['proposals']
-    assert first_response['proposals'][0]['payload']['candidate'] == first
+    assert first_response['proposals'][0]['payload']['candidate'] == expected
     assert entities(client, p)[0]['body'] == '保留原文'
 
     malformed = f'/api/projects/{p}/runs/{runs[2]["id"]}'
@@ -972,7 +1332,7 @@ def test_recover_old_multi_object_run_is_idempotent_and_checks_original_revision
     edit(client, p, e, body='生成后我手动改过').raise_for_status()
     stale = f'/api/projects/{p}/runs/{runs[1]["id"]}'
     preview = client.get(stale).json()
-    assert preview['recoverable'] is False and preview['recovery_preview'] == first
+    assert preview['recoverable'] is False and preview['recovery_preview'] == expected
     assert '资料版本' in preview['recovery_blocked']
     assert client.post(stale + '/recovery').status_code == 409
 
@@ -1191,5 +1551,5 @@ def test_schema_upgrade_creates_a_pre_migration_backup(client):
     assert store.project(p)['id'] == p
     assert (store.path(p).parent / 'before-schema-v2.sqlite3').is_file()
     with store.connect(p) as c:
-        assert c.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()[0] == '2'
+        assert c.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()[0] == '3'
         assert c.execute('SELECT COUNT(*) FROM relations').fetchone()[0] == 0

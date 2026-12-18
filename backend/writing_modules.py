@@ -1,10 +1,11 @@
 """Shared field definitions for structured creative entries."""
 
+import re
 from typing import Annotated
 
 from pydantic import Field
 
-from .schemas import StrictModel
+from .schemas import ModuleValue, StrictModel
 
 MODULE_FIELDS = {
     'idea': {'concept': '小说概念', 'genre': '题材', 'hook': '核心看点'},
@@ -18,7 +19,6 @@ MODULE_FIELDS = {
     'chapter': {'goal': '章节目标', 'events': '关键事件', 'scenes': '场景顺序', 'result': '结果',
                 'hook': '章末钩子', 'revealed': '已揭晓的信息', 'unrevealed': '待揭晓的信息'},
 }
-ModuleValue = Annotated[str, Field(max_length=12000)] | int
 ChapterCount = Annotated[int, Field(ge=1, le=10)]
 WordCount = Annotated[int, Field(ge=1, le=20000)]
 ShortNote = Annotated[str, Field(max_length=2000)]
@@ -39,6 +39,33 @@ def module_kind(kind, stage):
 def render_modules(kind, modules):
     return '\n\n'.join(f'## {label}\n\n{modules[key]}' for key, label in MODULE_FIELDS.get(kind, {}).items()
                        if key in modules and str(modules[key]).strip())
+
+
+def supplemental_text(kind, body, modules):
+    rendered = render_modules(kind, modules)
+    if body == rendered:
+        return ''
+    if rendered and body.startswith(rendered + '\n\n'):
+        return body[len(rendered) + 2:]
+    return body
+
+
+def retains_supplement_paragraphs(original, remainder):
+    """A model may move existing paragraphs out of the supplement during reorganization."""
+    if remainder == original or not remainder.strip():
+        return True
+    breaks = r'\r?\n(?:[ \t]*\r?\n)+'
+    paragraphs = iter(re.split(breaks, original.strip()))
+    return all(part.strip() and any(prior.strip() == part.strip() for prior in paragraphs)
+               for part in re.split(breaks, remainder.strip()))
+
+
+def valid_module_patch(kind, modules, *, allow_blank_words=False):
+    fields = MODULE_FIELDS.get(kind, {})
+    words = modules.get('target_words', 1)
+    valid_words = (allow_blank_words and words == '') or (type(words) is int and 1 <= words <= 20000)
+    return modules.keys() <= fields.keys() and valid_words and all(
+        isinstance(value, str) for key, value in modules.items() if key != 'target_words')
 
 
 def chapter_defaults(sources):

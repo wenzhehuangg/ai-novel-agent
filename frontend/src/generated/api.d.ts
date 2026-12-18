@@ -487,6 +487,126 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{project_id}/revision-assistance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Revise Entry */
+        post: operations["revise_entry_api_projects__project_id__revision_assistance_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/collaboration": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read Collaboration */
+        get: operations["read_collaboration_api_projects__project_id__collaboration_get"];
+        put?: never;
+        /** Discuss Collaboration */
+        post: operations["discuss_collaboration_api_projects__project_id__collaboration_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/collaboration/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Apply Collaboration */
+        post: operations["apply_collaboration_api_projects__project_id__collaboration_apply_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/consistency": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read Consistency */
+        get: operations["read_consistency_api_projects__project_id__consistency_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/consistency/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Queue Consistency */
+        post: operations["queue_consistency_api_projects__project_id__consistency_check_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/consistency/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Configure Consistency */
+        put: operations["configure_consistency_api_projects__project_id__consistency_settings_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/consistency/findings/{finding_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Decide Consistency */
+        put: operations["decide_consistency_api_projects__project_id__consistency_findings__finding_id__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{project_id}/workflow": {
         parameters: {
             query?: never;
@@ -730,6 +850,38 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** ApplyChange */
+        ApplyChange: {
+            /** Entry Id */
+            entry_id: string;
+            content: components["schemas"]["RevisionContent"];
+            /**
+             * Confirm Finalized
+             * @default false
+             */
+            confirm_finalized: boolean;
+        };
+        /** ApplyCollaboration */
+        ApplyCollaboration: {
+            /** Plan Id */
+            plan_id: string;
+            /** Run Id */
+            run_id?: string | null;
+            /** Selection */
+            selection: components["schemas"]["ApplyChange"][];
+            /** Drafts */
+            drafts?: components["schemas"]["DraftEntry"][];
+        };
+        /** ApplyCollaborationResult */
+        ApplyCollaborationResult: {
+            plan: components["schemas"]["CollaborationPlan"];
+            /** Entities */
+            entities?: components["schemas"]["Entity"][];
+            /** Drafts */
+            drafts?: {
+                [key: string]: components["schemas"]["RevisionContent"];
+            };
+        };
         /** BrowserError */
         BrowserError: {
             /** Kind */
@@ -816,6 +968,92 @@ export interface components {
              */
             required_events: string;
         };
+        /** CheckScope */
+        CheckScope: {
+            /** Entry Id */
+            entry_id?: string | null;
+        };
+        /** CheckSettings */
+        CheckSettings: {
+            /** Auto Ai */
+            auto_ai: boolean;
+        };
+        /** CollaborationPlan */
+        CollaborationPlan: {
+            /** Id */
+            id: string;
+            /** Summary */
+            summary: string;
+            /** Changes */
+            changes: components["schemas"]["PlanChange"][];
+            /** Notes */
+            notes?: string[];
+            /** Run Id */
+            run_id?: string | null;
+            /** Applied Ids */
+            applied_ids?: string[];
+            /** Operation Id */
+            operation_id?: string | null;
+        };
+        /** CollaborationRequest */
+        CollaborationRequest: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "discuss" | "propose" | "rewrite";
+            /** Focus Id */
+            focus_id?: string | null;
+            /** Run Id */
+            run_id?: string | null;
+            /** Drafts */
+            drafts?: components["schemas"]["DraftEntry"][];
+            /**
+             * Draft Stage
+             * @default 0
+             */
+            draft_stage: number;
+            /**
+             * Instruction
+             * @default
+             */
+            instruction: string;
+            /** Discussion */
+            discussion?: components["schemas"]["DiscussionTurn"][];
+            /**
+             * Provider
+             * @default mock
+             * @enum {string}
+             */
+            provider: "mock" | "compatible";
+            /** Plan Id */
+            plan_id?: string | null;
+            /** Rewrite Id */
+            rewrite_id?: string | null;
+            current_edit?: components["schemas"]["RevisionContent"] | null;
+        };
+        /** CollaborationResult */
+        CollaborationResult: {
+            discussion?: components["schemas"]["ModelDiscussion"] | null;
+            plan?: components["schemas"]["CollaborationPlan"] | null;
+        };
+        /** ConsistencyView */
+        ConsistencyView: {
+            /** Pending */
+            pending: number;
+            /** Checking */
+            checking: boolean;
+            /** Configured */
+            configured: boolean;
+            /** Auto Ai */
+            auto_ai: boolean;
+            /** Last Checked */
+            last_checked: string | null;
+            /** Last Error */
+            last_error: string | null;
+            /** Findings */
+            findings: components["schemas"]["Finding"][];
+        };
         /** DebugSwitch */
         DebugSwitch: {
             /** Enabled */
@@ -832,6 +1070,52 @@ export interface components {
             body?: string | null;
             /** Title */
             title?: string | null;
+            /** Modules */
+            modules?: {
+                [key: string]: string | number;
+            } | null;
+        };
+        /** DiscussionTurn */
+        DiscussionTurn: {
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "user" | "assistant";
+            /** Content */
+            content: string;
+        };
+        /** DraftEntry */
+        DraftEntry: {
+            /** Title */
+            title: string;
+            /** Body */
+            body: string;
+            /** Modules */
+            modules?: {
+                [key: string]: string | number;
+            } | null;
+            /** Chapter Count */
+            chapter_count?: number | null;
+            /** Key */
+            key: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "idea" | "world" | "character" | "style" | "book" | "volume" | "arc" | "chapter" | "scene" | "manuscript" | "state";
+        };
+        /** DraftRevisionTarget */
+        DraftRevisionTarget: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "draft";
+            /** Run Id */
+            run_id: string;
+            /** Entry Key */
+            entry_key: string;
         };
         /** Entity */
         Entity: {
@@ -927,6 +1211,44 @@ export interface components {
                 [key: string]: unknown;
             };
         };
+        /** Finding */
+        Finding: {
+            /** Anchor Id */
+            anchor_id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "state" | "impact" | "character_knowledge" | "spoiler" | "reader_gap";
+            /** Summary */
+            summary: string;
+            /** Evidence */
+            evidence: components["schemas"]["LocatedText"][];
+            /** Id */
+            id: string;
+            /**
+             * Method
+             * @enum {string}
+             */
+            method: "local" | "ai";
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "open" | "ignored";
+            /** Revisions */
+            revisions?: {
+                [key: string]: number;
+            };
+        };
+        /** FindingDecision */
+        FindingDecision: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "open" | "ignored";
+        };
         /** FolderOpen */
         FolderOpen: {
             /** Project Id */
@@ -971,6 +1293,13 @@ export interface components {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
         };
+        /** LocatedText */
+        LocatedText: {
+            /** Entry Id */
+            entry_id: string;
+            /** Quote */
+            quote: string;
+        };
         /** MergeInput */
         MergeInput: {
             /** Expected Revision */
@@ -979,6 +1308,13 @@ export interface components {
             other_id: string;
             /** Other Revision */
             other_revision: number;
+        };
+        /** ModelDiscussion */
+        ModelDiscussion: {
+            /** Reply */
+            reply: string;
+            /** Evidence */
+            evidence?: components["schemas"]["LocatedText"][];
         };
         /** MoveInput */
         MoveInput: {
@@ -992,6 +1328,37 @@ export interface components {
             expected_revisions: {
                 [key: string]: number;
             };
+        };
+        /** PlanChange */
+        PlanChange: {
+            /** Entry Id */
+            entry_id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "idea" | "world" | "character" | "style" | "book" | "volume" | "arc" | "chapter" | "scene" | "manuscript" | "state";
+            /** Reason */
+            reason: string;
+            before: components["schemas"]["RevisionContent"];
+            after: components["schemas"]["RevisionContent"];
+            /** Fields */
+            fields?: {
+                [key: string]: string;
+            };
+            /** Requires */
+            requires?: string[];
+            /** Versions */
+            versions?: {
+                [key: string]: number;
+            };
+            /**
+             * Finalized
+             * @default false
+             */
+            finalized: boolean;
+            /** Draft Revision */
+            draft_revision?: string | null;
         };
         /** ProjectCreate */
         ProjectCreate: {
@@ -1028,10 +1395,70 @@ export interface components {
             /** Revision */
             revision: number;
         };
+        /** RevisionContent */
+        RevisionContent: {
+            /** Title */
+            title: string;
+            /** Body */
+            body: string;
+            /** Modules */
+            modules?: {
+                [key: string]: string | number;
+            } | null;
+            /** Chapter Count */
+            chapter_count?: number | null;
+        };
         /** RevisionInput */
         RevisionInput: {
             /** Expected Revision */
             expected_revision: number;
+        };
+        /** RevisionRequest */
+        RevisionRequest: {
+            /** Target */
+            target: components["schemas"]["SavedRevisionTarget"] | components["schemas"]["DraftRevisionTarget"];
+            content: components["schemas"]["RevisionContent"];
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "discuss" | "rewrite";
+            /**
+             * Instruction
+             * @default
+             */
+            instruction: string;
+            /** Discussion */
+            discussion?: components["schemas"]["DiscussionTurn"][];
+            /**
+             * Provider
+             * @default mock
+             * @enum {string}
+             */
+            provider: "mock" | "compatible";
+            /**
+             * Model
+             * @default
+             */
+            model: string;
+        };
+        /** RevisionResult */
+        RevisionResult: {
+            /** Reply */
+            reply?: string | null;
+            candidate?: components["schemas"]["RevisionContent"] | null;
+        };
+        /** SavedRevisionTarget */
+        SavedRevisionTarget: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "saved";
+            /** Entity Id */
+            entity_id: string;
+            /** Revision */
+            revision: number;
         };
         /** SplitInput */
         SplitInput: {
@@ -2351,6 +2778,281 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    revise_entry_api_projects__project_id__revision_assistance_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RevisionRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevisionResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_collaboration_api_projects__project_id__collaboration_get: {
+        parameters: {
+            query?: {
+                run_id?: string | null;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CollaborationPlan"] | null;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    discuss_collaboration_api_projects__project_id__collaboration_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CollaborationRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CollaborationResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    apply_collaboration_api_projects__project_id__collaboration_apply_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApplyCollaboration"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApplyCollaborationResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_consistency_api_projects__project_id__consistency_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsistencyView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    queue_consistency_api_projects__project_id__consistency_check_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CheckScope"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsistencyView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    configure_consistency_api_projects__project_id__consistency_settings_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CheckSettings"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsistencyView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    decide_consistency_api_projects__project_id__consistency_findings__finding_id__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                finding_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FindingDecision"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsistencyView"];
                 };
             };
             /** @description Validation Error */

@@ -84,18 +84,19 @@ class Store:
     @staticmethod
     def migrate(conn, path, backup=True):
         row = conn.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()
-        if not row or row[0] not in ('1', '2'):
+        if not row or row[0] not in ('1', '2', '3'):
             raise DomainError('项目数据库版本不受支持，请使用相应版本或从备份恢复', 409)
-        if row[0] == '1':
+        migrations = [(2, '002_relations.sql'), (3, '003_collaboration.sql')]
+        for version, filename in migrations[int(row[0]) - 1:]:
             if backup:
-                before = path.parent / 'before-schema-v2.sqlite3'
+                before = path.parent / f'before-schema-v{version}.sqlite3'
                 if not before.exists():
                     dest = sqlite3.connect(before)
                     try:
                         conn.backup(dest)
                     finally:
                         dest.close()
-            conn.executescript((Path(__file__).parent / 'migrations/002_relations.sql').read_text(encoding='utf-8'))
+            conn.executescript((Path(__file__).parent / 'migrations' / filename).read_text(encoding='utf-8'))
 
     @contextmanager
     def connect(self, project_id, write=False, *, trashed=False):
@@ -280,6 +281,23 @@ class Store:
         for key, value in after.items():
             c.execute('INSERT INTO entities VALUES (?,?) ON CONFLICT(id) DO UPDATE SET revision=excluded.revision', (key, value['revision']))
             c.execute('INSERT INTO revisions VALUES (?,?,?,?,?)', (key, value['revision'], dump(value), stamp, op))
+            c.execute('INSERT OR REPLACE INTO consistency_queue VALUES (?,?,?,?)', (key, value['revision'], stamp, op))
+        changed = set(after)
+        peers = {relation['target_id'] for value in after.values() for relation in value['attributes'].get('relationships', [])
+                 if isinstance(relation, dict) and 'target_id' in relation}
+        for candidate in state.values():
+            key = candidate['id']
+            if candidate['deleted'] or key in changed:
+                continue
+            attrs = candidate['attributes']
+            # Recheck direct relations in both directions and the source of recorded states.
+            story_arcs = attrs.get('story_states', [])
+            linked = [candidate['parent_id'], candidate['chapter_id'], attrs.get('source_id')]
+            linked.extend(relation.get('target_id') for relation in attrs.get('relationships', []) if isinstance(relation, dict))
+            if isinstance(story_arcs, list):
+                linked.extend(record.get('arc_id') for record in story_arcs if isinstance(record, dict))
+            if key in peers or any(isinstance(ref, str) and ref in changed for ref in linked):
+                c.execute('INSERT OR IGNORE INTO consistency_queue VALUES (?,?,?,NULL)', (key, candidate['revision'], stamp))
         # Insert all new identities before projecting foreign-key relationships.
         for key, value in after.items():
             c.execute('DELETE FROM relations WHERE source_id=?', (key,))
@@ -363,6 +381,10 @@ class Store:
             runs = c.execute('''SELECT id FROM runs WHERE instr(request_json, ?) OR instr(context_json, ?)
                 OR id IN (SELECT run_id FROM proposals WHERE instr(payload_json, ?) OR instr(result_json, ?))''', (entity_id,) * 4)
             removed_runs = [(row[0],) for row in runs]
+            c.execute('DELETE FROM consistency_queue WHERE entity_id=?', (entity_id,))
+            c.execute('DELETE FROM consistency_findings WHERE anchor_id=? OR instr(value,?)', (entity_id, entity_id))
+            c.execute('DELETE FROM collaboration_plans WHERE instr(value,?)', (entity_id,))
+            c.executemany('DELETE FROM collaboration_plans WHERE scope=?', removed_runs)
             c.executemany('DELETE FROM proposals WHERE run_id=?', removed_runs)
             c.executemany('DELETE FROM runs WHERE id=?', removed_runs)
             workflow_row = c.execute("SELECT value FROM meta WHERE key='creation_workflow'").fetchone()
@@ -509,7 +531,7 @@ class Store:
             finally:
                 dest.close()
             data = target.read_bytes()
-            manifest = {'format': 'novel-workbench', 'schema_version': 2, 'project_id': project_id, 'sha256': hashlib.sha256(data).hexdigest(), 'created_at': now()}
+            manifest = {'format': 'novel-workbench', 'schema_version': 3, 'project_id': project_id, 'sha256': hashlib.sha256(data).hexdigest(), 'created_at': now()}
             out = io.BytesIO()
             with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as archive:
                 archive.writestr('manifest.json', dump(manifest))
@@ -523,7 +545,7 @@ class Store:
                     raise DomainError('备份包内容或大小不合法')
                 manifest = json.loads(z.read('manifest.json'))
                 content = z.read('project.sqlite3')
-                if manifest.get('format') != 'novel-workbench' or manifest.get('schema_version') not in (1, 2) or hashlib.sha256(content).hexdigest() != manifest['sha256']:
+                if manifest.get('format') != 'novel-workbench' or manifest.get('schema_version') not in (1, 2, 3) or hashlib.sha256(content).hexdigest() != manifest['sha256']:
                     raise DomainError('备份格式或校验值不匹配')
             with tempfile.TemporaryDirectory(dir=self.root) as tmp:
                 temp_db = Path(tmp) / 'project.sqlite3'

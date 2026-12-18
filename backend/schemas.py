@@ -1,4 +1,4 @@
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -87,7 +87,11 @@ class ProposalOutput(StrictModel):
     body: str = Field(max_length=2_000_000)
 
 
+ModuleValue = Annotated[str, Field(max_length=12000)] | int
+
+
 class DecisionInput(StrictModel):
     action: Literal['accept', 'reject']
     body: str | None = Field(default=None, max_length=2_000_000)
     title: str | None = Field(default=None, min_length=1, max_length=300)
+    modules: dict[str, ModuleValue] | None = Field(default=None, max_length=12)

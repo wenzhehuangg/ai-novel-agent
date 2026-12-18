@@ -1,3 +1,5 @@
+import { MarkdownContent } from "./MarkdownContent";
+
 export type CardRequirement = {
   key: string;
   name: string;
@@ -56,15 +58,24 @@ export function ArcStateReview({
             <fieldset className="arc-state-group" key={group[0].arc_id}>
               <legend>{group[0].arc_title}</legend>
               {group.map((row) => (
-                <label key={row.key}>
-                  {row.card_title}
-                  <textarea
-                    rows={2}
-                    maxLength={440}
-                    value={edits[row.key] ?? row.change}
-                    onChange={(event) => onEdit(row.key, event.target.value)}
-                  />
-                </label>
+                <div key={row.key}>
+                  <strong>{row.card_title}</strong>
+                  <MarkdownContent text={edits[row.key] ?? row.change} />
+                  <details className="draft-source">
+                    <summary>编辑{row.card_title}状态</summary>
+                    <label>
+                      {row.card_title}
+                      <textarea
+                        rows={2}
+                        maxLength={440}
+                        value={edits[row.key] ?? row.change}
+                        onChange={(event) =>
+                          onEdit(row.key, event.target.value)
+                        }
+                      />
+                    </label>
+                  </details>
+                </div>
               ))}
             </fieldset>
           ))}
@@ -128,7 +139,7 @@ export function CardChecklist({
                         ? "已加入手动卡片"
                         : states[row.status]}
                   </span>
-                  <p>{row.reason}</p>
+                  <MarkdownContent text={row.reason} />
                   {row.status === "ambiguous" && !later && (
                     <label>
                       为{row.name}选择卡片

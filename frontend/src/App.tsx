@@ -63,10 +63,18 @@ import {
   type Context,
   type TaskInput,
   type Proposal,
+  type ProposalCandidate,
 } from "./api";
 import "./style.css";
 import { AssetProperties } from "./AssetProperties";
 import { StoryStateEditor } from "./StoryStateEditor";
+import { RevisionDialog, type RevisionContent } from "./RevisionPanel";
+import {
+  CollaborationDialog,
+  type CollaborationStart,
+} from "./CollaborationDialog";
+import { ConsistencyDialog, type ConsistencyView } from "./ConsistencyDialog";
+import { MarkdownContent, looksLikeStructuredOutput } from "./MarkdownContent";
 import {
   renderModules,
   WritingFields,
@@ -90,7 +98,39 @@ import {
 const Editor = lazy(() =>
   import("./Editor").then((m) => ({ default: m.Editor })),
 );
-const ReactMarkdown = lazy(() => import("react-markdown"));
+function proposalMarkdown(
+  candidate: ProposalCandidate,
+  fields?: Record<string, string>,
+) {
+  return [
+    candidate.modules && fields ? renderModules(fields, candidate.modules) : "",
+    candidate.body,
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+}
+
+function tasksFor(kind?: Kind): TaskInput["task"][] {
+  switch (kind) {
+    case "idea":
+      return ["idea", "review"];
+    case "world":
+      return ["world", "review"];
+    case "character":
+      return ["character", "review"];
+    case "chapter":
+      return ["outline", "write", "review"];
+    case "book":
+    case "volume":
+    case "arc":
+    case "scene":
+      return ["outline", "review"];
+    case "manuscript":
+      return ["write", "polish", "review", "extract"];
+    default:
+      return ["review"];
+  }
+}
 
 const LABEL: Record<Kind, string> = {
   idea: "创意",
@@ -253,11 +293,43 @@ export default function App() {
     [rightTab, setRightTab] = useState<
       "task" | "context" | "proposal" | "runs"
     >("task"),
-    [task, setTask] = useState<TaskInput["task"]>("outline"),
+    [taskChoice, setTaskChoice] = useState<{
+      target: string;
+      task: TaskInput["task"];
+    } | null>(null),
     [instruction, setInstruction] = useState(""),
-    [provider, setProvider] = useState<"mock" | "compatible">("mock"),
+    [chosenProvider, setProvider] = useState<"mock" | "compatible" | null>(
+      null,
+    ),
     [model, setModel] = useState(""),
     [mockMode, setMockMode] = useState<TaskInput["mock_mode"]>("normal");
+  const [discussEntry, setDiscussEntry] = useState<{
+    id: string;
+    revision: number;
+    proposalId?: string;
+  } | null>(null);
+  const [collaboration, setCollaboration] = useState<CollaborationStart | null>(
+    null,
+  );
+  const [consistencyOpen, setConsistencyOpen] = useState(false);
+  const [consistency, setConsistency] = useState<ConsistencyView | null>(null);
+  const openFindings =
+    consistency?.findings.filter((row) => row.status === "open") ?? [];
+  const findingEntries = new Set(
+    openFindings.flatMap((row) => [
+      row.anchor_id,
+      ...row.evidence.map((e) => e.entry_id),
+    ]),
+  );
+  const provider =
+    chosenProvider ?? (ses?.provider.configured ? "compatible" : "mock");
+  const allowedTasks = tasksFor(draft?.kind);
+  const task =
+    taskChoice &&
+    taskChoice.target === draft?.id &&
+    allowedTasks.includes(taskChoice.task)
+      ? taskChoice.task
+      : allowedTasks[0];
   const [prompt, setPrompt] = useState(""),
     [promptDefault, setPromptDefault] = useState(""),
     [promptRev, setPromptRev] = useState(0),
@@ -271,7 +343,8 @@ export default function App() {
       { id: string; status: string; created_at: string }[]
     >([]),
     [proposalBody, setProposalBody] = useState(""),
-    [proposalTitle, setProposalTitle] = useState("");
+    [proposalTitle, setProposalTitle] = useState(""),
+    [proposalModules, setProposalModules] = useState<ModuleValues | null>(null);
   const [selection, setSelection] = useState<[number, number] | null>(null),
     [history, setHistory] = useState<Entity[]>([]),
     [oldRevision, setOldRevision] = useState<Entity | null>(null),
@@ -359,8 +432,9 @@ export default function App() {
   useEffect(() => {
     if (bootstrapped.current) return;
     bootstrapped.current = true;
-    session()
-      .then(async (s) => {
+    async function bootstrap(retries: number) {
+      try {
+        const s = await session();
         setSes(s);
         setModel(s.provider.model);
         const list = await loadProjects();
@@ -370,15 +444,51 @@ export default function App() {
             list.find((p) => !p.archived)?.id ||
             "",
         );
-      })
-      .catch((error) => {
+      } catch (error) {
+        const unavailable =
+          error instanceof TypeError ||
+          (error instanceof Error &&
+            "status" in error &&
+            typeof error.status === "number" &&
+            error.status >= 500);
+        if (unavailable && retries > 0) {
+          setTimeout(() => void bootstrap(retries - 1), 500);
+          return;
+        }
         bootstrapped.current = false;
         fail(error);
-      });
+      }
+    }
+    void bootstrap(8);
   }, []);
   useEffect(() => {
     if (ses && !ses.writing_modules) session().then(setSes).catch(fail);
   }, [ses]);
+  useEffect(() => {
+    setConsistency(null);
+    setConsistencyOpen(false);
+    setCollaboration(null);
+    if (!pid) return;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout>;
+    async function poll() {
+      try {
+        const value = await api<ConsistencyView>(
+          "/projects/" + pid + "/consistency",
+        );
+        if (!stopped) setConsistency(value);
+      } catch {
+        // The debug backend can briefly restart while the workbench stays open.
+      } finally {
+        if (!stopped) timer = setTimeout(poll, 3500);
+      }
+    }
+    void poll();
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  }, [pid]);
   useEffect(() => {
     if (loadedProject.current === pid) return;
     loadedProject.current = pid;
@@ -567,6 +677,7 @@ export default function App() {
     if (first) {
       setProposalBody(first.payload.candidate.body);
       setProposalTitle(first.payload.candidate.title);
+      setProposalModules(first.payload.candidate.modules ?? null);
       setRightTab("proposal");
     }
   }, [run?.id, run?.proposals[0]?.id]);
@@ -608,7 +719,14 @@ export default function App() {
         .catch(fail);
   }, [tab, selected, base?.revision]);
   const choose = (entity: Entity) => {
-    if (!guard()) return;
+    if (!guard()) return false;
+    if (entity.id !== selected) {
+      setTaskChoice(null);
+      setRightTab("task");
+      setContext(null);
+      setError("");
+      setDiscussEntry(null);
+    }
     if (guided && (activeWorkflow || !belongsToStep(entity, guideStep)))
       toggleGuide(false);
     setSelected(entity.id);
@@ -618,6 +736,7 @@ export default function App() {
       setGroup(
         GROUPS.find((g) => g.kinds.includes(entity.kind))?.id || "outline",
       );
+    return true;
   };
   const adopt = async (
     result: { entities: Entity[]; operation_id?: string },
@@ -695,6 +814,17 @@ export default function App() {
       }>(path, "POST", { expected_revision: entity.revision });
       if (entity.deleted)
         localStorage.removeItem(`novel:draft:${pid}:${entity.id}`);
+      if (entity.deleted) {
+        const prefix = "novel:collaboration:" + pid + ":";
+        for (const key of Object.keys(localStorage)) {
+          const cached = localStorage.getItem(key);
+          if (
+            key.startsWith(prefix) &&
+            (cached?.includes(entity.id) || cached?.includes(entity.title))
+          )
+            localStorage.removeItem(key);
+        }
+      }
       if (localStorage.getItem(`novel:last-selected:${pid}`) === entity.id)
         localStorage.removeItem(`novel:last-selected:${pid}`);
       if (current.current.pid !== pid) return;
@@ -985,6 +1115,19 @@ export default function App() {
     });
   };
   const pending = run?.proposals.find((p) => p.status === "pending");
+  const proposalFields = run?.context.proposal_fields;
+  const editedProposalMarkdown = proposalMarkdown(
+    {
+      title: proposalTitle,
+      body: proposalBody,
+      modules: proposalModules ?? undefined,
+    },
+    proposalFields,
+  );
+  const outputPreview =
+    run?.recovery_preview ??
+    run?.output_preview ??
+    run?.proposals[0]?.payload.candidate;
   const decide = (proposal: Proposal, accept: boolean) =>
     action(async () => {
       if (dirty) throw new Error("请先保存或放弃编辑器草稿，再处理提案");
@@ -995,6 +1138,7 @@ export default function App() {
           action: accept ? "accept" : "reject",
           body: proposalBody,
           title: proposalTitle,
+          modules: proposalModules,
         },
       );
       if (value.entities)
@@ -1083,6 +1227,39 @@ export default function App() {
     });
     setAttributesText(JSON.stringify(attributes, null, 2));
   };
+  const applyDiscussedRevision = (candidate: RevisionContent) => {
+    if (
+      !draft ||
+      draft.id !== discussEntry?.id ||
+      draft.revision !== discussEntry.revision
+    )
+      return;
+    if (discussEntry.proposalId) {
+      if (pending?.id !== discussEntry.proposalId) return;
+      setProposalBody(candidate.body);
+      setProposalModules(candidate.modules ?? proposalModules);
+      setDiscussEntry(null);
+      return;
+    }
+    const attributes = {
+      ...draft.attributes,
+      ...(candidate.modules && { writing_modules: candidate.modules }),
+      ...(candidate.chapter_count != null &&
+        candidate.chapter_count !== draft.attributes?.planned_chapters && {
+          planned_chapters: candidate.chapter_count,
+        }),
+    };
+    const body = candidate.modules
+      ? [renderModules(editorFields, candidate.modules), candidate.body]
+          .filter(Boolean)
+          .join("\n\n")
+      : candidate.body;
+    setDraft({ ...draft, body, attributes });
+    setAttributesText(JSON.stringify(attributes, null, 2));
+    setTab("edit");
+    setDiscussEntry(null);
+    setNotice("修改提案已放入编辑器，可以继续修改并保存。");
+  };
   const download = (format: string) =>
     window.open(
       "/api" + prefix + (format === "backup" ? "/backup" : "/export/" + format),
@@ -1134,6 +1311,27 @@ export default function App() {
           </button>
         </div>
         <div className="top-actions">
+          <button
+            className="secondary project-agent-button"
+            disabled={!pid}
+            onClick={() =>
+              setCollaboration({
+                focusId: draft?.deleted ? undefined : draft?.id,
+              })
+            }
+          >
+            AI 联动修改
+          </button>
+          <button
+            className="secondary project-agent-button"
+            disabled={!pid}
+            onClick={() => setConsistencyOpen(true)}
+          >
+            一致性检查
+            {openFindings.length > 0 && (
+              <span className="consistency-count">{openFindings.length}</span>
+            )}
+          </button>
           <span className="local-dot" />
           数据保存在本机
           <button
@@ -1258,7 +1456,10 @@ export default function App() {
                 depth={depth}
                 selected={selected === entity.id}
                 choose={() => choose(entity)}
-                flagged={flags.some((f) => f.target_id === entity.id)}
+                flagged={
+                  findingEntries.has(entity.id) ||
+                  flags.some((f) => f.target_id === entity.id)
+                }
                 remove={() => removeEntity(entity)}
                 removeDisabled={busy || (selected === entity.id && dirty)}
               />
@@ -1417,6 +1618,7 @@ export default function App() {
             visible={centerAI}
             configured={!!ses?.provider.configured}
             moduleFields={ses?.writing_modules ?? {}}
+            savedEntries={items}
             onSettings={() => setModal("settings")}
             onUpdate={updateWorkflow}
           />
@@ -1629,12 +1831,12 @@ export default function App() {
               )}
               {tab === "preview" && (
                 <article className="prose">
-                  <Suspense>
-                    <ReactMarkdown skipHtml>
-                      {draft.body ||
-                        "这里还没有正文。切换到编辑，写下第一句话。"}
-                    </ReactMarkdown>
-                  </Suspense>
+                  <MarkdownContent
+                    allowImages
+                    text={
+                      draft.body || "这里还没有正文。切换到编辑，写下第一句话。"
+                    }
+                  />
                 </article>
               )}
               {tab === "edit" && (
@@ -1879,6 +2081,95 @@ export default function App() {
           </>
         )}
       </main>
+      {draft &&
+        discussEntry?.id === draft.id &&
+        discussEntry.revision === draft.revision &&
+        (!discussEntry.proposalId ||
+          discussEntry.proposalId === pending?.id) && (
+          <RevisionDialog
+            projectId={pid}
+            target={{
+              kind: "saved",
+              entity_id: draft.id,
+              revision: draft.revision,
+            }}
+            content={
+              discussEntry.proposalId
+                ? {
+                    title: proposalTitle,
+                    body: proposalBody,
+                    modules: proposalModules,
+                  }
+                : {
+                    title: draft.title,
+                    body: editorModules ? editorExtra : draft.body,
+                    modules: editorModules,
+                    chapter_count:
+                      draft.kind === "arc" &&
+                      typeof draft.attributes?.planned_chapters === "number"
+                        ? draft.attributes.planned_chapters
+                        : null,
+                  }
+            }
+            fields={discussEntry.proposalId ? proposalFields : editorFields}
+            provider={provider}
+            model={model}
+            mode="discuss"
+            applyLabel={
+              discussEntry.proposalId ? "应用到待审提案" : "载入编辑器"
+            }
+            onApply={applyDiscussedRevision}
+            onClose={() => setDiscussEntry(null)}
+            onCollaborate={(start) => {
+              setDiscussEntry(null);
+              setCollaboration(start);
+            }}
+          />
+        )}
+      {pid && collaboration && (
+        <CollaborationDialog
+          projectId={pid}
+          projectTitle={project?.title}
+          provider={provider}
+          items={items}
+          start={collaboration}
+          canApply={() => {
+            if (!dirty) return true;
+            window.alert("请先保存当前编辑内容，再应用联动修改。");
+            return false;
+          }}
+          onApply={async (result) => {
+            await adopt({
+              entities: result.entities ?? [],
+              operation_id: result.plan.operation_id ?? undefined,
+            });
+            setNotice("已应用所选联动修改");
+          }}
+          onVisit={(id) => {
+            const entry = items.find((row) => row.id === id && !row.deleted);
+            if (entry && choose(entry)) setCollaboration(null);
+          }}
+          onClose={() => setCollaboration(null)}
+        />
+      )}
+      {pid && consistencyOpen && (
+        <ConsistencyDialog
+          projectId={pid}
+          items={items}
+          activeId={draft?.deleted ? undefined : draft?.id}
+          view={consistency}
+          onUpdate={setConsistency}
+          onDiscuss={(start) => {
+            setConsistencyOpen(false);
+            setCollaboration(start);
+          }}
+          onVisit={(id) => {
+            const entry = items.find((row) => row.id === id && !row.deleted);
+            if (entry && choose(entry)) setConsistencyOpen(false);
+          }}
+          onClose={() => setConsistencyOpen(false)}
+        />
+      )}
       {right && !centerAI && (
         <aside className="assistant">
           <div className="assistant-title">
@@ -1932,12 +2223,16 @@ export default function App() {
                     aria-label="创作任务"
                     value={task}
                     onChange={(e) =>
-                      setTask(e.target.value as TaskInput["task"])
+                      draft &&
+                      setTaskChoice({
+                        target: draft.id,
+                        task: e.target.value as TaskInput["task"],
+                      })
                     }
                   >
-                    {Object.entries(ses?.tasks || {}).map(([v, l]) => (
+                    {allowedTasks.map((v) => (
                       <option key={v} value={v}>
-                        {l}
+                        {ses?.tasks[v] ?? v}
                       </option>
                     ))}
                   </select>
@@ -2123,6 +2418,17 @@ export default function App() {
                   <Sparkles size={15} />
                   生成候选
                 </button>
+                <button
+                  type="button"
+                  className="secondary full"
+                  disabled={!draft || draft.deleted || busy}
+                  onClick={() =>
+                    draft &&
+                    setDiscussEntry({ id: draft.id, revision: draft.revision })
+                  }
+                >
+                  先讨论方案
+                </button>
                 <p className="helper">
                   {task === "polish"
                     ? "先在正文编辑器选中文字，再生成精修候选。"
@@ -2214,26 +2520,56 @@ export default function App() {
                         {pending.payload.selection ? "的选区" : ""}
                         <br />
                         采用前可自由修改候选，其他条目不会被覆盖。
+                        {run.request.provider === "mock" && (
+                          <>
+                            <br />
+                            此提案由模拟模型生成，用于测试。
+                          </>
+                        )}
                       </div>
-                      <label>
-                        候选标题
-                        <input
-                          aria-label="候选标题"
-                          value={proposalTitle}
-                          onChange={(e) => setProposalTitle(e.target.value)}
-                        />
-                      </label>
-                      <label>
-                        候选内容
-                        <textarea
-                          className="candidate-text"
-                          aria-label="候选内容"
-                          rows={12}
-                          value={proposalBody}
-                          onChange={(e) => setProposalBody(e.target.value)}
-                        />
-                      </label>
-                      <details className="diff-box" open>
+                      <section
+                        className="proposal-markdown"
+                        aria-label="提案预览"
+                      >
+                        <h3>{proposalTitle}</h3>
+                        <MarkdownContent text={editedProposalMarkdown} />
+                      </section>
+                      <details className="diff-box" key={pending.id}>
+                        <summary>编辑提案</summary>
+                        <label>
+                          候选标题
+                          <input
+                            aria-label="候选标题"
+                            value={proposalTitle}
+                            onChange={(e) => setProposalTitle(e.target.value)}
+                          />
+                        </label>
+                        {proposalModules && proposalFields && (
+                          <WritingFields
+                            fields={proposalFields}
+                            values={proposalModules}
+                            onChange={(key, value) =>
+                              setProposalModules({
+                                ...proposalModules,
+                                [key]: value,
+                              })
+                            }
+                          />
+                        )}
+                        <label>
+                          {proposalModules ? "补充内容" : "候选内容"}
+                          <textarea
+                            className="candidate-text"
+                            rows={proposalModules ? 4 : 12}
+                            aria-label={
+                              proposalModules ? "提案补充内容" : "候选内容"
+                            }
+                            value={proposalBody}
+                            onChange={(e) => setProposalBody(e.target.value)}
+                          />
+                        </label>
+                      </details>
+                      <details className="diff-box">
                         <summary>原文与候选差异</summary>
                         <div className="diff-text">
                           {diffChars(
@@ -2248,7 +2584,7 @@ export default function App() {
                               : items.find(
                                   (x) => x.id === pending.payload.target_id,
                                 )?.body || "",
-                            proposalBody,
+                            editedProposalMarkdown,
                           ).map((p, i) => (
                             <span
                               key={i}
@@ -2271,6 +2607,25 @@ export default function App() {
                           接受提案
                         </button>
                         <button
+                          type="button"
+                          className="secondary"
+                          disabled={
+                            busy ||
+                            draft?.id !== pending.payload.target_id ||
+                            draft?.revision !== pending.payload.base_revision
+                          }
+                          onClick={() =>
+                            draft &&
+                            setDiscussEntry({
+                              id: draft.id,
+                              revision: draft.revision,
+                              proposalId: pending.id,
+                            })
+                          }
+                        >
+                          先讨论方案
+                        </button>
+                        <button
                           className="secondary"
                           disabled={busy}
                           onClick={() => decide(pending, false)}
@@ -2282,17 +2637,26 @@ export default function App() {
                     </>
                   ) : (
                     <>
-                      {run.recovery_preview && (
-                        <details className="diff-box" open>
-                          <summary>上次生成的首份提案</summary>
-                          <h3>{run.recovery_preview.title}</h3>
-                          <pre className="run-output">
-                            {run.recovery_preview.body}
-                          </pre>
+                      {outputPreview && (
+                        <section
+                          className="proposal-markdown"
+                          aria-label={
+                            run.request.task === "review"
+                              ? "审校报告"
+                              : "模型提案"
+                          }
+                        >
+                          <h3>{outputPreview.title}</h3>
+                          <MarkdownContent
+                            text={proposalMarkdown(
+                              outputPreview,
+                              proposalFields,
+                            )}
+                          />
                           {run.recovery_blocked && (
                             <p className="muted">{run.recovery_blocked}</p>
                           )}
-                        </details>
+                        </section>
                       )}
                       {run.recoverable && (
                         <button
@@ -2319,13 +2683,17 @@ export default function App() {
                         </button>
                       )}
                       {run.output.trim() ? (
-                        run.proposals.length || run.recovery_preview ? (
+                        outputPreview ||
+                        looksLikeStructuredOutput(run.output) ? (
                           <details className="diff-box">
                             <summary>查看模型原始输出</summary>
                             <pre className="run-output">{run.output}</pre>
                           </details>
                         ) : (
-                          <pre className="run-output">{run.output}</pre>
+                          <MarkdownContent
+                            text={run.output}
+                            className="proposal-markdown"
+                          />
                         )
                       ) : (
                         <p className="muted">
@@ -2350,7 +2718,10 @@ export default function App() {
                             }
                             if (!guard()) return;
                             setSelected(target.id);
-                            setTask(run.request.task);
+                            setTaskChoice({
+                              target: target.id,
+                              task: run.request.task,
+                            });
                             setInstruction(run.request.instruction || "");
                             setProvider(run.request.provider || "mock");
                             setModel(run.request.model || "");
@@ -2845,7 +3216,9 @@ export default function App() {
                     <span>
                       {op.kind === "detach_purged_entity"
                         ? "清理已删除条目的关联"
-                        : op.kind}
+                        : op.kind === "collaboration"
+                          ? "AI 联动修改"
+                          : op.kind}
                       <small>{new Date(op.created_at).toLocaleString()}</small>
                     </span>
                     <button

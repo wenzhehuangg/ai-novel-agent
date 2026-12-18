@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Novel Workbench",
-    "version": "0.2.1"
+    "version": "0.3.0"
   },
   "paths": {
     "/api/session": {
@@ -1438,6 +1438,409 @@
         }
       }
     },
+    "/api/projects/{project_id}/revision-assistance": {
+      "post": {
+        "summary": "Revise Entry",
+        "operationId": "revise_entry_api_projects__project_id__revision_assistance_post",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RevisionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RevisionResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/projects/{project_id}/collaboration": {
+      "get": {
+        "summary": "Read Collaboration",
+        "operationId": "read_collaboration_api_projects__project_id__collaboration_get",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "run_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Run Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/CollaborationPlan"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Response Read Collaboration Api Projects  Project Id  Collaboration Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Discuss Collaboration",
+        "operationId": "discuss_collaboration_api_projects__project_id__collaboration_post",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CollaborationRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollaborationResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/projects/{project_id}/collaboration/apply": {
+      "post": {
+        "summary": "Apply Collaboration",
+        "operationId": "apply_collaboration_api_projects__project_id__collaboration_apply_post",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApplyCollaboration"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApplyCollaborationResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/projects/{project_id}/consistency": {
+      "get": {
+        "summary": "Read Consistency",
+        "operationId": "read_consistency_api_projects__project_id__consistency_get",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsistencyView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/projects/{project_id}/consistency/check": {
+      "post": {
+        "summary": "Queue Consistency",
+        "operationId": "queue_consistency_api_projects__project_id__consistency_check_post",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckScope"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsistencyView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/projects/{project_id}/consistency/settings": {
+      "put": {
+        "summary": "Configure Consistency",
+        "operationId": "configure_consistency_api_projects__project_id__consistency_settings_put",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckSettings"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsistencyView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/projects/{project_id}/consistency/findings/{finding_id}": {
+      "put": {
+        "summary": "Decide Consistency",
+        "operationId": "decide_consistency_api_projects__project_id__consistency_findings__finding_id__put",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "finding_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Finding Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FindingDecision"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsistencyView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/projects/{project_id}/workflow": {
       "get": {
         "summary": "View Workflow",
@@ -2087,6 +2490,99 @@
   },
   "components": {
     "schemas": {
+      "ApplyChange": {
+        "properties": {
+          "entry_id": {
+            "type": "string",
+            "title": "Entry Id"
+          },
+          "content": {
+            "$ref": "#/components/schemas/RevisionContent"
+          },
+          "confirm_finalized": {
+            "type": "boolean",
+            "title": "Confirm Finalized",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "entry_id",
+          "content"
+        ],
+        "title": "ApplyChange"
+      },
+      "ApplyCollaboration": {
+        "properties": {
+          "plan_id": {
+            "type": "string",
+            "title": "Plan Id"
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id"
+          },
+          "selection": {
+            "items": {
+              "$ref": "#/components/schemas/ApplyChange"
+            },
+            "type": "array",
+            "maxItems": 16,
+            "minItems": 1,
+            "title": "Selection"
+          },
+          "drafts": {
+            "items": {
+              "$ref": "#/components/schemas/DraftEntry"
+            },
+            "type": "array",
+            "maxItems": 150,
+            "title": "Drafts"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "plan_id",
+          "selection"
+        ],
+        "title": "ApplyCollaboration"
+      },
+      "ApplyCollaborationResult": {
+        "properties": {
+          "plan": {
+            "$ref": "#/components/schemas/CollaborationPlan"
+          },
+          "entities": {
+            "items": {
+              "$ref": "#/components/schemas/Entity"
+            },
+            "type": "array",
+            "title": "Entities"
+          },
+          "drafts": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/RevisionContent"
+            },
+            "type": "object",
+            "title": "Drafts"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "plan"
+        ],
+        "title": "ApplyCollaborationResult"
+      },
       "BrowserError": {
         "properties": {
           "kind": {
@@ -2291,6 +2787,300 @@
         "type": "object",
         "title": "ChapterOptions"
       },
+      "CheckScope": {
+        "properties": {
+          "entry_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entry Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "CheckScope"
+      },
+      "CheckSettings": {
+        "properties": {
+          "auto_ai": {
+            "type": "boolean",
+            "title": "Auto Ai"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "auto_ai"
+        ],
+        "title": "CheckSettings"
+      },
+      "CollaborationPlan": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "summary": {
+            "type": "string",
+            "title": "Summary"
+          },
+          "changes": {
+            "items": {
+              "$ref": "#/components/schemas/PlanChange"
+            },
+            "type": "array",
+            "title": "Changes"
+          },
+          "notes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Notes"
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id"
+          },
+          "applied_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Applied Ids"
+          },
+          "operation_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Operation Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "summary",
+          "changes"
+        ],
+        "title": "CollaborationPlan"
+      },
+      "CollaborationRequest": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "discuss",
+              "propose",
+              "rewrite"
+            ],
+            "title": "Action"
+          },
+          "focus_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Focus Id"
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id"
+          },
+          "drafts": {
+            "items": {
+              "$ref": "#/components/schemas/DraftEntry"
+            },
+            "type": "array",
+            "maxItems": 150,
+            "title": "Drafts"
+          },
+          "draft_stage": {
+            "type": "integer",
+            "maximum": 5.0,
+            "minimum": 0.0,
+            "title": "Draft Stage",
+            "default": 0
+          },
+          "instruction": {
+            "type": "string",
+            "maxLength": 5000,
+            "title": "Instruction",
+            "default": ""
+          },
+          "discussion": {
+            "items": {
+              "$ref": "#/components/schemas/DiscussionTurn"
+            },
+            "type": "array",
+            "maxItems": 24,
+            "title": "Discussion"
+          },
+          "provider": {
+            "type": "string",
+            "enum": [
+              "mock",
+              "compatible"
+            ],
+            "title": "Provider",
+            "default": "mock"
+          },
+          "plan_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plan Id"
+          },
+          "rewrite_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rewrite Id"
+          },
+          "current_edit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RevisionContent"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "action"
+        ],
+        "title": "CollaborationRequest"
+      },
+      "CollaborationResult": {
+        "properties": {
+          "discussion": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelDiscussion"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "plan": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CollaborationPlan"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "CollaborationResult"
+      },
+      "ConsistencyView": {
+        "properties": {
+          "pending": {
+            "type": "integer",
+            "title": "Pending"
+          },
+          "checking": {
+            "type": "boolean",
+            "title": "Checking"
+          },
+          "configured": {
+            "type": "boolean",
+            "title": "Configured"
+          },
+          "auto_ai": {
+            "type": "boolean",
+            "title": "Auto Ai"
+          },
+          "last_checked": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Checked"
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error"
+          },
+          "findings": {
+            "items": {
+              "$ref": "#/components/schemas/Finding"
+            },
+            "type": "array",
+            "title": "Findings"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "pending",
+          "checking",
+          "configured",
+          "auto_ai",
+          "last_checked",
+          "last_error",
+          "findings"
+        ],
+        "title": "ConsistencyView"
+      },
       "DebugSwitch": {
         "properties": {
           "enabled": {
@@ -2339,6 +3129,29 @@
               }
             ],
             "title": "Title"
+          },
+          "modules": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "maxLength": 12000
+                    },
+                    {
+                      "type": "integer"
+                    }
+                  ]
+                },
+                "type": "object",
+                "maxProperties": 12
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Modules"
           }
         },
         "additionalProperties": false,
@@ -2347,6 +3160,143 @@
           "action"
         ],
         "title": "DecisionInput"
+      },
+      "DiscussionTurn": {
+        "properties": {
+          "role": {
+            "type": "string",
+            "enum": [
+              "user",
+              "assistant"
+            ],
+            "title": "Role"
+          },
+          "content": {
+            "type": "string",
+            "maxLength": 16000,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Content"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "role",
+          "content"
+        ],
+        "title": "DiscussionTurn"
+      },
+      "DraftEntry": {
+        "properties": {
+          "title": {
+            "type": "string",
+            "maxLength": 300,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Title"
+          },
+          "body": {
+            "type": "string",
+            "maxLength": 2000000,
+            "title": "Body"
+          },
+          "modules": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "maxLength": 12000
+                    },
+                    {
+                      "type": "integer"
+                    }
+                  ]
+                },
+                "type": "object",
+                "maxProperties": 12
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Modules"
+          },
+          "chapter_count": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 100.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chapter Count"
+          },
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "idea",
+              "world",
+              "character",
+              "style",
+              "book",
+              "volume",
+              "arc",
+              "chapter",
+              "scene",
+              "manuscript",
+              "state"
+            ],
+            "title": "Kind"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "title",
+          "body",
+          "key",
+          "kind"
+        ],
+        "title": "DraftEntry"
+      },
+      "DraftRevisionTarget": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "draft",
+            "title": "Kind"
+          },
+          "run_id": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Run Id"
+          },
+          "entry_key": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Entry Key"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "kind",
+          "run_id",
+          "entry_key"
+        ],
+        "title": "DraftRevisionTarget"
       },
       "Entity": {
         "properties": {
@@ -2549,6 +3499,97 @@
         ],
         "title": "EntityInput"
       },
+      "Finding": {
+        "properties": {
+          "anchor_id": {
+            "type": "string",
+            "title": "Anchor Id"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "state",
+              "impact",
+              "character_knowledge",
+              "spoiler",
+              "reader_gap"
+            ],
+            "title": "Kind"
+          },
+          "summary": {
+            "type": "string",
+            "maxLength": 560,
+            "minLength": 1,
+            "title": "Summary"
+          },
+          "evidence": {
+            "items": {
+              "$ref": "#/components/schemas/LocatedText"
+            },
+            "type": "array",
+            "maxItems": 5,
+            "minItems": 1,
+            "title": "Evidence"
+          },
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "method": {
+            "type": "string",
+            "enum": [
+              "local",
+              "ai"
+            ],
+            "title": "Method"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "open",
+              "ignored"
+            ],
+            "title": "Status"
+          },
+          "revisions": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Revisions"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "anchor_id",
+          "kind",
+          "summary",
+          "evidence",
+          "id",
+          "method",
+          "status"
+        ],
+        "title": "Finding"
+      },
+      "FindingDecision": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "open",
+              "ignored"
+            ],
+            "title": "Status"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "title": "FindingDecision"
+      },
       "FolderOpen": {
         "properties": {
           "project_id": {
@@ -2700,6 +3741,27 @@
         "type": "object",
         "title": "HTTPValidationError"
       },
+      "LocatedText": {
+        "properties": {
+          "entry_id": {
+            "type": "string",
+            "title": "Entry Id"
+          },
+          "quote": {
+            "type": "string",
+            "maxLength": 440,
+            "minLength": 1,
+            "title": "Quote"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "entry_id",
+          "quote"
+        ],
+        "title": "LocatedText"
+      },
       "MergeInput": {
         "properties": {
           "expected_revision": {
@@ -2723,6 +3785,30 @@
           "other_revision"
         ],
         "title": "MergeInput"
+      },
+      "ModelDiscussion": {
+        "properties": {
+          "reply": {
+            "type": "string",
+            "maxLength": 16000,
+            "minLength": 1,
+            "title": "Reply"
+          },
+          "evidence": {
+            "items": {
+              "$ref": "#/components/schemas/LocatedText"
+            },
+            "type": "array",
+            "maxItems": 10,
+            "title": "Evidence"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "reply"
+        ],
+        "title": "ModelDiscussion"
       },
       "MoveInput": {
         "properties": {
@@ -2767,6 +3853,88 @@
           "expected_revisions"
         ],
         "title": "MoveInput"
+      },
+      "PlanChange": {
+        "properties": {
+          "entry_id": {
+            "type": "string",
+            "title": "Entry Id"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "idea",
+              "world",
+              "character",
+              "style",
+              "book",
+              "volume",
+              "arc",
+              "chapter",
+              "scene",
+              "manuscript",
+              "state"
+            ],
+            "title": "Kind"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          },
+          "before": {
+            "$ref": "#/components/schemas/RevisionContent"
+          },
+          "after": {
+            "$ref": "#/components/schemas/RevisionContent"
+          },
+          "fields": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Fields"
+          },
+          "requires": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Requires"
+          },
+          "versions": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Versions"
+          },
+          "finalized": {
+            "type": "boolean",
+            "title": "Finalized",
+            "default": false
+          },
+          "draft_revision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Draft Revision"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "entry_id",
+          "kind",
+          "reason",
+          "before",
+          "after"
+        ],
+        "title": "PlanChange"
       },
       "ProjectCreate": {
         "properties": {
@@ -2900,6 +4068,65 @@
         ],
         "title": "RestoreInput"
       },
+      "RevisionContent": {
+        "properties": {
+          "title": {
+            "type": "string",
+            "maxLength": 300,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Title"
+          },
+          "body": {
+            "type": "string",
+            "maxLength": 2000000,
+            "title": "Body"
+          },
+          "modules": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "maxLength": 12000
+                    },
+                    {
+                      "type": "integer"
+                    }
+                  ]
+                },
+                "type": "object",
+                "maxProperties": 12
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Modules"
+          },
+          "chapter_count": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 100.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chapter Count"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "title",
+          "body"
+        ],
+        "title": "RevisionContent"
+      },
       "RevisionInput": {
         "properties": {
           "expected_revision": {
@@ -2913,6 +4140,132 @@
           "expected_revision"
         ],
         "title": "RevisionInput"
+      },
+      "RevisionRequest": {
+        "properties": {
+          "target": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SavedRevisionTarget"
+              },
+              {
+                "$ref": "#/components/schemas/DraftRevisionTarget"
+              }
+            ],
+            "title": "Target",
+            "discriminator": {
+              "propertyName": "kind",
+              "mapping": {
+                "draft": "#/components/schemas/DraftRevisionTarget",
+                "saved": "#/components/schemas/SavedRevisionTarget"
+              }
+            }
+          },
+          "content": {
+            "$ref": "#/components/schemas/RevisionContent"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "discuss",
+              "rewrite"
+            ],
+            "title": "Action"
+          },
+          "instruction": {
+            "type": "string",
+            "maxLength": 4000,
+            "title": "Instruction",
+            "default": ""
+          },
+          "discussion": {
+            "items": {
+              "$ref": "#/components/schemas/DiscussionTurn"
+            },
+            "type": "array",
+            "maxItems": 24,
+            "title": "Discussion"
+          },
+          "provider": {
+            "type": "string",
+            "enum": [
+              "mock",
+              "compatible"
+            ],
+            "title": "Provider",
+            "default": "mock"
+          },
+          "model": {
+            "type": "string",
+            "maxLength": 200,
+            "title": "Model",
+            "default": ""
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "target",
+          "content",
+          "action"
+        ],
+        "title": "RevisionRequest"
+      },
+      "RevisionResult": {
+        "properties": {
+          "reply": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reply"
+          },
+          "candidate": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RevisionContent"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "RevisionResult"
+      },
+      "SavedRevisionTarget": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "saved",
+            "title": "Kind"
+          },
+          "entity_id": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Entity Id"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Revision"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "kind",
+          "entity_id",
+          "revision"
+        ],
+        "title": "SavedRevisionTarget"
       },
       "SplitInput": {
         "properties": {

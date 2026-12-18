@@ -23,6 +23,10 @@ from .diagnostics import Diagnostics
 from .tasks import DEFAULTS, TASK_LABELS, Tasks
 from .workflow import CardRetry, CreationWorkflow, WorkflowControl, WorkflowReview, WorkflowStart
 from .writing_modules import MODULE_FIELDS
+from .revision_assistant import RevisionAssistant, RevisionRequest, RevisionResult
+from .collaboration import (ApplyCollaboration, ApplyCollaborationResult, Collaboration,
+                            CollaborationPlan, CollaborationRequest, CollaborationResult)
+from .consistency import CheckScope, CheckSettings, Consistency, ConsistencyView, FindingDecision
 
 
 class ProjectUpdate(StrictModel):
@@ -58,21 +62,26 @@ def create_app(data_dir: Path | None = None):
     debug = Diagnostics(store.root, providers)
     tasks = Tasks(store, providers, debug)
     workflow = CreationWorkflow(store, tasks)
+    revision_assistant = RevisionAssistant(store, tasks)
+    collaboration = Collaboration(store, tasks)
+    consistency = Consistency(store, tasks)
     csrf = (os.getenv('NOVEL_DEV_SESSION_TOKEN') if debug.development else None) or secrets.token_urlsafe(32)
 
     @asynccontextmanager
     async def lifespan(app):
         tasks.recover()
+        checker = asyncio.create_task(consistency.run())
         yield
-        workers = list(tasks.workers.values())
+        workers = [checker, *tasks.workers.values()]
         for task in workers:
             task.cancel()
         if workers:
             await asyncio.gather(*workers, return_exceptions=True)
         debug.handler.close()
 
-    app = FastAPI(title='Novel Workbench', version='0.2.1', lifespan=lifespan)
+    app = FastAPI(title='Novel Workbench', version='0.3.0', lifespan=lifespan)
     app.state.store, app.state.tasks = store, tasks
+    app.state.consistency = consistency
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=['127.0.0.1', 'localhost', 'testserver'])
 
     @app.exception_handler(DomainError)
@@ -305,6 +314,38 @@ def create_app(data_dir: Path | None = None):
     @app.post('/api/projects/{project_id}/context')
     def preview_context(project_id: str, data: TaskInput):
         return tasks.context(project_id, data)
+
+    @app.post('/api/projects/{project_id}/revision-assistance', response_model=RevisionResult)
+    async def revise_entry(project_id: str, data: RevisionRequest):
+        return await revision_assistant.respond(project_id, data)
+
+    @app.get('/api/projects/{project_id}/collaboration', response_model=CollaborationPlan | None)
+    def read_collaboration(project_id: str, run_id: str | None = None):
+        return collaboration.get(project_id, run_id)
+
+    @app.post('/api/projects/{project_id}/collaboration', response_model=CollaborationResult)
+    async def discuss_collaboration(project_id: str, data: CollaborationRequest):
+        return await collaboration.respond(project_id, data)
+
+    @app.post('/api/projects/{project_id}/collaboration/apply', response_model=ApplyCollaborationResult)
+    def apply_collaboration(project_id: str, data: ApplyCollaboration):
+        return collaboration.apply(project_id, data)
+
+    @app.get('/api/projects/{project_id}/consistency', response_model=ConsistencyView)
+    async def read_consistency(project_id: str):
+        return consistency.view(project_id)
+
+    @app.post('/api/projects/{project_id}/consistency/check', response_model=ConsistencyView)
+    async def queue_consistency(project_id: str, data: CheckScope):
+        return consistency.enqueue(project_id, data.entry_id)
+
+    @app.put('/api/projects/{project_id}/consistency/settings', response_model=ConsistencyView)
+    async def configure_consistency(project_id: str, data: CheckSettings):
+        return consistency.configure(project_id, data.auto_ai)
+
+    @app.put('/api/projects/{project_id}/consistency/findings/{finding_id}', response_model=ConsistencyView)
+    async def decide_consistency(project_id: str, finding_id: str, data: FindingDecision):
+        return consistency.decide(project_id, finding_id, data.status)
 
     @app.get('/api/projects/{project_id}/workflow')
     def view_workflow(project_id: str):

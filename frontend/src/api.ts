@@ -30,12 +30,18 @@ export type Context = {
   estimated_input_tokens: number;
   reserved_output_tokens: number;
   estimate_method: string;
+  proposal_fields?: Record<string, string>;
+};
+export type ProposalCandidate = {
+  title: string;
+  body: string;
+  modules?: Record<string, string | number>;
 };
 export type Proposal = {
   id: string;
   status: string;
   payload: {
-    candidate: { title: string; body: string };
+    candidate: ProposalCandidate;
     target_id: string;
     task: string;
     selection: [number, number] | null;
@@ -53,7 +59,8 @@ export type Run = {
   usage: Record<string, unknown> | null;
   created_at: string;
   recoverable?: boolean;
-  recovery_preview?: { title: string; body: string };
+  recovery_preview?: ProposalCandidate;
+  output_preview?: ProposalCandidate;
   recovery_blocked?: string;
 };
 export type ProviderStatus = {

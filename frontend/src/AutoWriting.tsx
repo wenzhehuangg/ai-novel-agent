@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api } from "./api";
+import { api, type Entity } from "./api";
 import { DraftReview, type GuideEntry } from "./DraftReview";
 import {
   ArcStateReview,
@@ -81,6 +81,7 @@ export function AutoWriting({
   visible,
   configured,
   moduleFields,
+  savedEntries,
   onUpdate,
   onSettings,
 }: {
@@ -90,6 +91,7 @@ export function AutoWriting({
   visible: boolean;
   configured: boolean;
   moduleFields: ModuleDefinitions;
+  savedEntries: Entity[];
   onUpdate: (value: WorkflowView) => Promise<void>;
   onSettings: () => void;
 }) {
@@ -676,9 +678,13 @@ export function AutoWriting({
                   <DraftReview
                     key={run.id}
                     entries={drafts}
+                    projectId={projectId}
+                    runId={run.id}
+                    provider={state.provider}
                     step={volumeReview ? 1 : step}
                     mode={state.outline_mode}
                     definitions={moduleFields}
+                    savedEntries={savedEntries}
                     onEdit={edit}
                   />
                 )}
